@@ -73,6 +73,16 @@
   }
 
   // ---- KPI -----------------------------------------------------------------
+  function leadTiming(days) {
+    if (!Number.isFinite(days)) return "비교 자료 없음";
+    if (days === 0) return "같은 날";
+    return `${Math.abs(days)}일 ${days > 0 ? "전" : "후"}`;
+  }
+
+  function evaluatedPercent(value) {
+    return Number.isFinite(value) ? `${Math.round(value * 100)}%` : "자료 없음";
+  }
+
   function heroSparkSvg(snaps) {
     if (!snaps || snaps.length < 2) return "";
     const W = 300, H = 50, pad = 2;
@@ -96,7 +106,8 @@
       { label: "활성 침해", val: k.active_compromises, note: "VPN·SSO·코드저장소 등 HIGH 크리덴셜", cls: "alert" },
       { label: "캠페인 탐지", val: k.campaigns_detected, note: "동일 스틸러+C2 공급망 확산", cls: "warn" },
       { label: "매칭 유출", val: k.matched_exposed_credentials ?? k.exposed_credentials, note: `협력사 도메인 기준 / 전체 ${k.total_observed_credentials ?? "—"}`, cls: "warn" },
-      { label: "캠페인 정밀도", val: k.campaign_precision_pct ?? "—", unit: k.campaign_precision_pct != null ? "%" : "", note: `재현율 ${k.campaign_recall_pct ?? "—"}% · 합성 시나리오 1개 기준`, cls: "" },
+      { label: "캠페인 정밀도", val: k.campaign_precision_pct ?? "자료 없음", unit: k.campaign_precision_pct != null ? "%" : "",
+        note: k.campaign_recall_pct != null ? `재현율 ${k.campaign_recall_pct}% · 합성 시나리오 1개 기준` : "재현율 자료 없음", cls: "" },
     ];
     const box = $("#kpis"); box.innerHTML = "";
     tiles.forEach((t, i) => {
@@ -113,26 +124,31 @@
 
   // ---- demo thesis (미션 스트립 + 히어로 스탯 병합) --------------------------
   function renderMission(R) {
-    const rp = R.replay || {}, k = R.kpis || {};
-    const claim = R.meta.demo_claim || (rp.lead_days != null
-      ? `${rp.crown_jewel || "crown-jewel"} 침해 ${rp.lead_days}일 전, 동일 공급망 캠페인 조기 탐지`
-      : "유출 자격증명과 스틸러 감염기기 상관 기반 조기경보");
+    const rp = R.replay || {}, days = rp.lead_days;
+    const timing = leadTiming(days);
+    const claim = Number.isFinite(days)
+      ? `공급망 캠페인 탐지 · ${rp.crown_jewel || "핵심 협력사"} 침해 관측 대비 ${timing}`
+      : "유출 자격증명과 스틸러 감염기기 상관 기반 조기경보";
     const c = $("#mission-claim"), s = $("#mission-scope"), sub = $("#mission-sub");
     if (c) c.textContent = claim;
     if (s) s.textContent = R.meta.data_scope || "합성/가공 데이터 · 오프라인 재현";
+    $("#demo-flow-lead").textContent = "탐지 시점 · " + timing;
 
     const hero = $("#ms-hero");
     if (hero) {
+      const magnitude = Number.isFinite(days) && days !== 0;
       hero.innerHTML = `
         <div class="eyebrow">EARLY WARNING LEAD TIME</div>
-        <div class="kh-val"><span class="val-n">0</span><span class="unit">일</span></div>
-        <div class="kh-note">태성회로 crown-jewel 침해 전 동일 RedLine+C2 캠페인 조기 탐지</div>
+        <div class="kh-val">${magnitude
+          ? `<span class="val-n">${Math.abs(days)}</span><span class="unit">일 ${days > 0 ? "전" : "후"}</span>`
+          : `<span class="unit">${timing}</span>`}</div>
+        <div class="kh-note">핵심 협력사 침해 관측일 대비</div>
         ${heroSparkSvg(rp.snapshots)}`;
-      animateNumber(hero.querySelector(".val-n"), k.early_warning_lead_days || 0, { dur: 900 });
+      if (magnitude) animateNumber(hero.querySelector(".val-n"), Math.abs(days), { dur: 900 });
     }
 
-    if (sub && rp.early_warning_day && rp.hero_peak_day) {
-      sub.textContent = `${rp.early_warning_day}에 동일 스틸러+C2가 2개 이상 협력사로 확산된 것을 포착했고, ${rp.hero_peak_day} crown-jewel 침해 전에 대응 여유를 확보했습니다.`;
+    if (sub && Number.isFinite(days) && rp.early_warning_day && rp.hero_peak_day) {
+      sub.textContent = `재생에서 캠페인 탐지 요건 충족일은 ${rp.early_warning_day}, 핵심 협력사 침해 관측일은 ${rp.hero_peak_day}입니다.`;
     }
   }
 
@@ -595,18 +611,14 @@
     st.lead = rp.lead_days;
     st.primary = rp.primary_campaign;
 
-    const lead = rp.lead_days != null
-      ? `리드타임 ${rp.lead_days}일 — crown-jewel 침해 이전 탐지` : "";
-    $("#replay-lead").textContent = lead;
+    const timing = leadTiming(rp.lead_days);
+    $("#replay-lead").textContent = "탐지 시점 · " + timing;
 
     const intro = $("#replay-intro");
     if (intro) {
-      intro.innerHTML = (rp.early_warning_day && rp.hero_peak_day && rp.lead_days != null)
-        ? `이건 "과거 다시보기"가 아니라 <b>조기경보가 실제로 앞서 발령됐다는 증거</b>입니다 — ` +
-          `동일 캠페인이 <b>${esc(rp.early_warning_day)}</b>에 2개 이상 협력사로 확산 요건을 충족했고, ` +
-          `crown-jewel(<b>${esc(rp.crown_jewel || "")}</b>) 실제 침해(<b>${esc(rp.hero_peak_day)}</b>)보다 ` +
-          `<b>${rp.lead_days}일</b> 먼저 이 화면에 나타났습니다. 아래 스크럽을 움직이면 그 순간을 그대로 재생합니다.`
-        : "";
+      intro.textContent = Number.isFinite(rp.lead_days) && rp.early_warning_day && rp.hero_peak_day
+        ? `재생에서 캠페인 탐지 요건은 ${rp.early_warning_day}에 충족됐습니다. ${rp.crown_jewel || "핵심 협력사"} 침해 관측일(${rp.hero_peak_day}) 대비 ${timing}입니다.`
+        : "재생에서 캠페인 탐지일과 핵심 협력사 침해 관측일을 함께 확인할 수 없습니다.";
     }
 
     const scrub = $("#replay-scrub");
@@ -678,10 +690,10 @@
     if (st.ewIdx >= 0 && st.idx >= st.ewIdx) {
       const fam = st.primary ? st.primary.stealer_family : "campaign";
       ew.classList.add("show");
-      ew.innerHTML = `<span class="dot"></span>조기경보 · 조율된 ${esc(fam)} 공급망 캠페인 탐지` +
-        (st.lead != null && st.idx < st.heroIdx
+      ew.innerHTML = `<span class="dot"></span>조율된 ${esc(fam)} 공급망 캠페인 탐지` +
+        (st.lead > 0 && st.idx < st.heroIdx
           ? ` · crown-jewel 침해 ${st.heroIdx - st.idx}일 전`
-          : (st.lead != null ? ` · 리드타임 ${st.lead}일` : ""));
+          : (Number.isFinite(st.lead) ? ` · 핵심 협력사 관측 대비 ${leadTiming(st.lead)}` : ""));
     } else {
       ew.classList.remove("show");
     }
@@ -1180,7 +1192,6 @@
   function renderBrief() {
     const R = REPORT, k = R.kpis, rp = R.replay || {};
     const crit = R.ranked_vendors.filter(v => v.status.startsWith("CRITICAL"));
-    const lead = rp.lead_days;
     const primary = (R.campaigns || [])[0];
 
     const vendorRows = crit.map(v =>
@@ -1198,10 +1209,13 @@
     const summary = primary
       ? `동일 C2(<b>${esc(primary.c2_host)}</b>)와 동일 인포스틸러(<b>${esc(primary.stealer_family)}</b>)를 이용한 ` +
         `<b>조율된 공급망 캠페인</b>이 방산 협력사 <b>${primary.affected_count}개사</b>에서 확인되었다. ` +
-        `본 캠페인은 crown-jewel 협력사 침해 <b>${lead != null ? lead + "일" : "수일"} 전</b>에 조기 탐지되었으며, ` +
         `현재 활성 침해 <b>${k.active_compromises}건</b>, CRITICAL 등급 협력사 <b>${k.critical_count}개사</b>가 즉시 조치 대상이다. ` +
         `판정 규칙은 <b>최근 스틸러 감염 + HIGH 크리덴셜 + 동일 C2/스틸러 상관</b>이다.`
-      : `현재 활성 침해 ${k.active_compromises}건, CRITICAL 등급 협력사 ${k.critical_count}개사가 확인되었다.`;
+      : `상관된 캠페인 없음. 활성 침해 ${k.active_compromises}건, CRITICAL 등급 협력사 ${k.critical_count}개사.`;
+    const timing = Number.isFinite(rp.lead_days) && rp.early_warning_day && rp.hero_peak_day
+      ? `재생에서 캠페인 탐지 요건 충족일(${esc(rp.early_warning_day)})은 핵심 협력사 침해 관측일(${esc(rp.hero_peak_day)}) 대비 ` +
+        `<b>${leadTiming(rp.lead_days)}</b>이다.`
+      : "재생에서 캠페인 탐지일과 핵심 협력사 침해 관측일을 함께 확인할 수 없다.";
 
     const html = `
       <div class="brief">
@@ -1214,23 +1228,20 @@
         <p>${summary}</p>
 
         <h3>2. 위협 평가</h3>
-        <p>${primary ? esc(primary.note) : "개별 협력사 단위 자격증명 노출이 확인되었다."}
-        공격 타임라인 분석 결과, 본 캠페인은 <b>${esc(rp.early_warning_day||"-")}</b>에
-        최초 탐지 요건(2개 이상 협력사 동시 감염)을 충족하여, crown-jewel(<b>${esc(rp.crown_jewel||"-")}</b>)
-        침해(${esc(rp.hero_peak_day||"-")}) 대비 <b>${lead!=null?lead+"일":"수일"}의 대응 여유</b>를 제공하였다.</p>
+        <p>${primary ? esc(primary.note) + " " : ""}${timing}</p>
 
         <h3>3. 성능 검증 (합성 정답셋 · 나이브 베이스라인 대조)</h3>
-        <div class="eval-grid">
-          <div><span>Campaign Recall</span><b>${cd.recall != null ? Math.round(cd.recall * 100) + "%" : "-"}</b><small>${cd.true_positive ?? "-"}/${cd.ground_truth ?? "-"} 정답 캠페인 탐지</small></div>
-          <div><span>Campaign Precision</span><b>${cd.precision != null ? Math.round(cd.precision * 100) + "%" : "-"}</b><small>${cd.true_positive ?? "-"}/${cd.detected ?? "-"} 탐지 중 정답 일치</small></div>
-          <div><span>활성판정 Precision</span><b>${Math.round((ac.precision ?? 0) * 100)}%</b><small>우리 규칙 · FP ${ac.false_positive ?? 0} / F1 ${ac.f1 ?? "-"}</small></div>
-          <div><span>Lead Time</span><b>${lt.primary_lead_days ?? "-"}일</b><small>${esc(lt.early_warning_day || "-")} → ${esc(lt.hero_peak_day || "-")}</small></div>
-        </div>
+        ${R.evaluation ? `<div class="eval-grid">
+          <div><span>Campaign Recall</span><b>${evaluatedPercent(cd.recall)}</b><small>${cd.true_positive ?? "-"}/${cd.ground_truth ?? "-"} 정답 캠페인 탐지</small></div>
+          <div><span>Campaign Precision</span><b>${evaluatedPercent(cd.precision)}</b><small>${cd.true_positive ?? "-"}/${cd.detected ?? "-"} 탐지 중 정답 일치</small></div>
+          <div><span>활성판정 Precision</span><b>${evaluatedPercent(ac.precision)}</b><small>우리 규칙 · FP ${ac.false_positive ?? "-"} / F1 ${ac.f1 ?? "-"}</small></div>
+          <div><span>Lead Time</span><b>${leadTiming(lt.primary_lead_days)}</b><small>${esc(lt.early_warning_day || "-")} → ${esc(lt.hero_peak_day || "-")}</small></div>
+        </div>` : "<p>이 보고서에는 정답셋 대조 평가가 없다.</p>"}
         ${ac.naive_baseline ? `<p style="margin-top:10px">
           나이브 탐지('회사 도메인 감염이면 활성')는 함정 <b>${ac.decoy_cases}건</b>(오래된 감염·LOW 전용 크리덴셜)을
-          모두 오탐해 정밀도 <b>${Math.round(ac.naive_baseline.precision * 100)}%</b>(오탐 ${ac.naive_baseline.false_positive}건)에 그친다.
+          모두 오탐해 정밀도 <b>${evaluatedPercent(ac.naive_baseline.precision)}</b>(오탐 ${ac.naive_baseline.false_positive}건)에 그친다.
           우리 스코어링 규칙(최근 30일 + HIGH 크리덴셜)은 이 오탐을
-          <b>${ac.false_positive_reduction_pct}% (${ac.false_positive_reduction}건)</b> 제거하여 정밀도 ${Math.round(ac.precision * 100)}%를 달성한다.
+          <b>${ac.false_positive_reduction_pct}% (${ac.false_positive_reduction}건)</b> 제거했다. 이 규칙의 정밀도는 ${evaluatedPercent(ac.precision)}이다.
           단, 활성 침해 정답은 생성기가 같은 기준(최근 30일 + HIGH 크리덴셜)으로 정한 것이라
           이 수치는 탐지 능력보다 규칙 구현을 확인하는 성격이다. 캠페인은 구성 로그 일치(Jaccard ≥ 0.5)로 채점하며,
           무작위 시나리오 200개에서의 분포는 docs/EVALUATION.md 에 있다.</p>` : ""}
@@ -1482,14 +1493,12 @@ ${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
     const rp = R.replay || {};
     const ew = $("#ew-summary");
     if (ew) {
-      ew.innerHTML = rp.lead_days != null
-        ? `<div style="font-size:34px;font-weight:720;color:var(--amber);letter-spacing:-.02em">${rp.lead_days}<span style="font-size:15px;color:var(--ink-dim);font-weight:500;margin-left:6px">일 조기 탐지</span></div>
+      ew.innerHTML = Number.isFinite(rp.lead_days)
+        ? `<div style="font-size:34px;font-weight:720;color:var(--amber);letter-spacing:-.02em">${leadTiming(rp.lead_days)}</div>
            <p style="font-size:12.5px;color:var(--ink-dim);line-height:1.6;margin:10px 0 0">
-           조율된 <b style="color:var(--ink)">${esc(rp.primary_campaign ? rp.primary_campaign.stealer_family : "")}</b> 공급망 캠페인을
-           <b style="color:var(--ink)">${esc(rp.early_warning_day || "")}</b>에 탐지 —
-           crown-jewel(<b style="color:var(--ink)">${esc(rp.crown_jewel || "")}</b>) 침해
-           <b style="color:var(--ink)">${esc(rp.hero_peak_day || "")}</b>보다 앞섰습니다.</p>`
-        : `<p style="color:var(--ink-faint)">탐지된 조율 캠페인 없음</p>`;
+           캠페인 탐지 요건 충족일 <b style="color:var(--ink)">${esc(rp.early_warning_day || "-")}</b><br>
+           핵심 협력사 침해 관측일 <b style="color:var(--ink)">${esc(rp.hero_peak_day || "-")}</b></p>`
+        : `<p style="color:var(--ink-faint)">캠페인 탐지일과 핵심 협력사 침해 관측일을 함께 확인할 수 없습니다.</p>`;
     }
     $("#foot").innerHTML =
       `SCCE · ${esc(R.meta.problem)} · 합성/공개 데이터 기반 · 회사명·도메인·행위자·C2 전부 가공(fictional) · ` +
