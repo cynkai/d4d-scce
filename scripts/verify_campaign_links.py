@@ -108,6 +108,28 @@ def shared_log_state(page: Page, _root: Path) -> None:
         expect(page.locator("#nav-triage-badge")).to_have_text("1")
 
 
+def sla_deadline(page: Page, _root: Path) -> None:
+    page.locator('[data-view="triage"]').click()
+    cards = page.locator("#triage-list .inc")
+    counter = page.locator("#triage-stats .breach b")
+    expect(cards.locator(".clock")).to_have_text(["15:00"] * 4)
+    cards.nth(1).get_by_role("button", name="접수").click()
+    cards.nth(2).get_by_role("button", name="조치완료").click()
+    cards.nth(3).get_by_role("button", name="에스컬레이션").click()
+
+    page.clock.fast_forward(15 * 60 * 1000 - 1000)
+    expect(cards.locator(".clock")).to_have_text(["00:01", "00:01", "완료 ✓", "이관됨"])
+    expect(counter).to_have_text("0")
+    page.clock.run_for(1000)
+    expect(cards.locator(".clock")).to_have_text(["SLA 위반", "SLA 위반", "완료 ✓", "이관됨"])
+    expect(counter).to_have_text("2")
+
+    cards.nth(0).get_by_role("button", name="조치완료").click()
+    expect(counter).to_have_text("1")
+    cards.nth(1).get_by_role("button", name="에스컬레이션").click()
+    expect(counter).to_have_text("0")
+
+
 def legacy_state(page: Page, _root: Path) -> None:
     # The old log-only format is test input; assertions use only the visible UI.
     page.evaluate("""() => sessionStorage.setItem('scce_triage', JSON.stringify({
@@ -146,11 +168,14 @@ def main() -> None:
             for scenario, bundle in (
                 (vendor_campaigns, root), (noncritical_pivots, root),
                 (incident_attribution, fixture), (shared_log_state, fixture),
-                (legacy_state, legacy_fixture),
+                (legacy_state, legacy_fixture), (sla_deadline, root),
             ):
                 with browser.new_context(offline=True) as context:
                     page = context.new_page()
                     page.set_default_timeout(5000)
+                    if scenario is sla_deadline:
+                        page.clock.install(time="2026-07-04T00:00:00Z")
+                        page.clock.pause_at("2026-07-04T01:00:00Z")
                     login(page, bundle)
                     scenario(page, bundle)
                     print(f"PASS {scenario.__name__}", flush=True)

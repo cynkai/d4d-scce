@@ -1001,17 +1001,13 @@
     const state = triageState;
     // stats
     const cnt = { NEW: 0, INVESTIGATING: 0, CONTAINED: 0, ESCALATED: 0 };
-    let breaches = 0;
-    incidents.forEach(i => {
-      const st = state[i.key]; cnt[st.status]++;
-      if ((st.status === "NEW" || st.status === "INVESTIGATING") && Date.now() > st.deadline) breaches++;
-    });
+    incidents.forEach(i => { cnt[state[i.key].status]++; });
     $("#triage-stats").innerHTML =
       `<span class="ts">신규 <b>${cnt.NEW}</b></span>
        <span class="ts">조사중 <b>${cnt.INVESTIGATING}</b></span>
        <span class="ts">조치완료 <b>${cnt.CONTAINED}</b></span>
        <span class="ts">에스컬레이션 <b>${cnt.ESCALATED}</b></span>
-       <span class="ts breach">SLA 위반 <b>${breaches}</b></span>`;
+       <span class="ts breach">SLA 위반 <b id="triage-sla-breaches">0</b></span>`;
     const open = cnt.NEW + cnt.INVESTIGATING;
     $("#nav-triage-badge").textContent = open ? String(open) : "";
 
@@ -1074,15 +1070,25 @@
   }
 
   function updateSlaClocks() {
-    const state = triageState;
-    document.querySelectorAll("[data-clock]").forEach(elc => {
-      const st = state[elc.dataset.clock]; if (!st) return;
+    const counter = $("#triage-sla-breaches");
+    if (!counter) return;
+    const now = Date.now();
+    let breaches = 0;
+    document.querySelectorAll("#triage-list [data-clock]").forEach(elc => {
+      const st = triageState[elc.dataset.clock]; if (!st) return;
       if (st.status === "CONTAINED") { elc.textContent = "완료 ✓"; elc.className = "clock done"; return; }
       if (st.status === "ESCALATED") { elc.textContent = "이관됨"; elc.className = "clock warn"; return; }
-      const left = st.deadline - Date.now();
-      elc.textContent = left > 0 ? fmtClock(left) : "SLA 위반";
-      elc.className = "clock" + (left <= 0 ? " breach" : (left < 5 * 60000 ? " warn" : ""));
+      const left = st.deadline - now;
+      if (left <= 0) {
+        breaches++;
+        elc.textContent = "SLA 위반";
+        elc.className = "clock breach";
+      } else {
+        elc.textContent = fmtClock(left);
+        elc.className = left < 5 * 60000 ? "clock warn" : "clock";
+      }
     });
+    counter.textContent = String(breaches);
   }
 
   // ==========================================================================
