@@ -1,4 +1,7 @@
 from datetime import date
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -119,3 +122,69 @@ def test_episode_timing_agrees_with_actual_as_of_detection(
             expected = ((date.fromisoformat(max(first_dates.values())) -
                          date.fromisoformat(eligible_days[0])).days if eligible_days else None)
             assert benchmark.lead_days(truth_logs, episode["log_ids"]) == expected
+
+
+@pytest.mark.parametrize(("has_detection", "has_truth"), [
+    (False, False), (False, True), (True, False), (True, True),
+])
+def test_world_means_preserve_undefined_metrics_and_true_zeros(
+    monkeypatch: pytest.MonkeyPatch, has_detection: bool, has_truth: bool,
+) -> None:
+    vendors = [{"vendor_id": f"V{i}", "name": f"vendor{i}"} for i in (1, 2)]
+    logs = [log("a", "V1", "2026-06-01"), log("b", "V2", "2026-06-02")] if has_detection else []
+    truth = []
+    if has_truth:
+        logs += [log("c", "V1", "2026-04-01"), log("d", "V2", "2026-05-01")]
+        truth = [{"campaign_id": "T1", "log_ids": ["c", "d"]}]
+    monkeypatch.setattr(benchmark, "build_world", lambda seed, noise: (vendors, logs, truth))
+
+    result = benchmark.run(1, 0)
+
+    assert result["worlds"] == 1
+    for metric, present in (("precision", has_detection), ("recall", has_truth)):
+        assert result[f"{metric}_worlds"] == int(present)
+        for field in (f"{metric}_mean", f"{metric}_p10", f"micro_{metric}"):
+            assert result[field] == (0.0 if present else None)
+
+
+def test_world_means_count_only_computable_worlds(monkeypatch: pytest.MonkeyPatch) -> None:
+    vendors = [{"vendor_id": f"V{i}", "name": f"vendor{i}"} for i in (1, 2)]
+    logs = [log("a", "V1", "2026-06-01"), log("b", "V2", "2026-06-02")]
+    truth = [{"campaign_id": "T1", "log_ids": ["a", "b"]}]
+    isolated = [log("a", "V1", "2026-04-01"), log("b", "V2", "2026-05-01")]
+    worlds = [(vendors, logs, []), (vendors, isolated, truth), (vendors, logs, truth), (vendors, [], [])]
+    monkeypatch.setattr(benchmark, "build_world", lambda seed, noise: worlds[seed - 1])
+
+    result = benchmark.run(4, 0)
+
+    assert result["worlds"] == 4
+    for metric in ("precision", "recall"):
+        assert result[f"{metric}_worlds"] == 2
+        assert result[f"{metric}_mean"] == 0.5
+        assert result[f"{metric}_p10"] == 0.0
+
+
+@pytest.mark.parametrize("worlds", [0, -1])
+@pytest.mark.parametrize("existing_outputs", [False, True])
+def test_cli_rejects_nonpositive_world_count_before_writing(
+    tmp_path: Path, worlds: int, existing_outputs: bool,
+) -> None:
+    report, data = tmp_path / "report.md", tmp_path / "report.json"
+    if existing_outputs:
+        for path in (report, data):
+            path.write_text("preserve me", encoding="utf-8")
+
+    completed = subprocess.run(
+        [sys.executable, benchmark.__file__, "--worlds", str(worlds),
+         "--out", str(report), "--json", str(data)],
+        capture_output=True, text=True, check=False,
+    )
+
+    assert completed.returncode == 2
+    assert "--worlds" in completed.stderr
+    assert "Traceback" not in completed.stderr
+    for path in (report, data):
+        if existing_outputs:
+            assert path.read_text(encoding="utf-8") == "preserve me"
+        else:
+            assert not path.exists()

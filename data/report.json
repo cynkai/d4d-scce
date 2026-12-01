@@ -6742,11 +6742,13 @@
       ]
     },
     "active_compromise_detection": {
+      "evaluated_logs": 49,
       "ground_truth": 4,
       "detected": 4,
       "true_positive": 4,
       "false_positive": 0,
       "false_negative": 0,
+      "true_negative": 45,
       "precision": 1.0,
       "recall": 1.0,
       "f1": 1.0,
@@ -6758,7 +6760,7 @@
       },
       "decoy_cases": 23,
       "false_positive_reduction": 23,
-      "false_positive_reduction_pct": 100
+      "false_positive_reduction_pct": 100.0
     },
     "lead_time": {
       "primary_lead_days": 8,
@@ -6769,7 +6771,7 @@
       "모든 회사명·도메인·행위자·C2는 합성/가공 데이터(예약 도메인·문서용 IP)",
       "정답셋은 생성기가 따로 기록한 ground_truth.json — 분석 엔진은 읽지 않는다",
       "캠페인: 탐지 2건 중 정답과 일치 1건 (정답 1건, 구성 로그 Jaccard ≥ 0.5)",
-      "함정 23건(오래된 감염·LOW 전용) 포함 — 나이브 대비 오탐 23건 감소",
+      "활성 침해 오탐은 기준 규칙 23건, SCCE 0건",
       "이 수치는 데모 시나리오 1개 기준이며, 정답이 설계된 합성 데이터라 실데이터보다 높게 나오기 쉽다"
     ]
   }

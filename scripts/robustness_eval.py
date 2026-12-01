@@ -154,8 +154,11 @@ def run(worlds, n_background, split_by_time=True):
         "truth_campaigns": tp["truth"], "detected": tp["det"], "true_positive": tp["tp"],
         "micro_precision": round(tp["tp"] / tp["det"], 3) if tp["det"] else None,
         "micro_recall": round(tp["tp"] / tp["truth"], 3) if tp["truth"] else None,
-        "precision_mean": round(statistics.mean(precs), 3), "precision_p10": q(precs, 0.10),
-        "recall_mean": round(statistics.mean(recs), 3), "recall_p10": q(recs, 0.10),
+        "precision_worlds": len(precs), "recall_worlds": len(recs),
+        "precision_mean": round(statistics.mean(precs), 3) if precs else None,
+        "precision_p10": q(precs, 0.10),
+        "recall_mean": round(statistics.mean(recs), 3) if recs else None,
+        "recall_p10": q(recs, 0.10),
         "worlds_perfect": sum(1 for m in per_world if m["precision"] == 1 and m["recall"] == 1),
         "lead_days_metric": "matched_episode_two_truth_vendors_v1",
         "lead_days_samples": len(leads),
@@ -200,6 +203,12 @@ def render(results, worlds):
     lines += [
         "",
         "정밀도·재현율은 전체 세계를 합친 값(micro). '완벽한 세계'는 정밀도·재현율이 모두 100%인 세계 수.",
+        "micro 정밀도의 분모는 전체 탐지 캠페인 수, micro 재현율의 분모는 전체 정답 캠페인 수다.",
+        "신뢰도 기준별 표도 micro이며, 정밀도 분모는 해당 기준을 통과한 탐지 수, 재현율 분모는 전체 정답 수다.",
+        "JSON의 `precision_mean`·`recall_mean`은 계산 가능한 세계별 비율의 산술평균(macro)이고,",
+        "`precision_worlds`·`recall_worlds`는 각각 평균과 `*_p10`에 포함된 세계 수다. 탐지가 없는 세계는",
+        "정밀도 집계에서, 정답이 없는 세계는 재현율 집계에서 제외한다. 분모가 있고 맞힌 캠페인이 없으면 0이다.",
+        "micro 분모가 0이거나 macro 표본이 없으면 JSON은 `null`, 표는 `—`로 표시한다.",
         "",
         "시간 분할 전 탐지기는 같은 (스틸러, C2) 로그를 기간과 무관하게 한 묶음으로 합친 뒤, 묶음 전체가",
         "42일을 넘으면 버렸다. 공용 C2에 무관한 감염이 섞이면 진짜 캠페인까지 통째로 놓쳤다. 현재 탐지기는",
@@ -262,6 +271,8 @@ def main():
     ap.add_argument("--out", default="docs/EVALUATION.md")
     ap.add_argument("--json", default="docs/evaluation.json")
     args = ap.parse_args()
+    if args.worlds <= 0:
+        ap.error("--worlds must be greater than zero")
 
     results = {
         "current": {name: run(args.worlds, n) for name, n in NOISE.items()},

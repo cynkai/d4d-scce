@@ -24,10 +24,11 @@ def confusion(pairs):
         else: tn += 1
     prec = tp / (tp + fp) if (tp + fp) else None
     rec = tp / (tp + fn) if (tp + fn) else None
-    f1 = (2 * prec * rec / (prec + rec)) if prec and rec else 0.0
+    f1_denominator = 2 * tp + fp + fn
+    f1 = 2 * tp / f1_denominator if f1_denominator else None
     rnd = lambda x: None if x is None else round(x, 3)  # noqa: E731
     return {"tp": tp, "fp": fp, "fn": fn, "tn": tn,
-            "precision": rnd(prec), "recall": rnd(rec), "f1": round(f1, 3)}
+            "precision": rnd(prec), "recall": rnd(rec), "f1": rnd(f1)}
 
 
 def _jaccard(a, b):

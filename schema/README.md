@@ -94,3 +94,13 @@ risk(vendor) =
 `portfolio.median_score`는 업체 수가 짝수이면 가운데 두 점수의 평균이다. 업체가 없으면 중앙값은
 `null`이고 총점은 0이다. 전체 점수가 0이면 업체별 `portfolio_share_pct`는 `null`이다.
 전체 점수가 양수일 때 0점인 업체의 비중은 0%다.
+
+## 활성 침해 평가
+
+`evaluation.active_compromise_detection`은 정답과 대조한 로그 수(`evaluated_logs`)와 TP, FP, FN, TN 건수를 제공한다.
+F1은 `2 × TP / (2 × TP + FP + FN)`이다. 양성 정답과 양성 판정이 모두 없으면 F1은 `null`이다.
+오탐이나 미탐이 있고 맞힌 양성이 0건이면 F1은 0이다. 정답셋 자체가 없으면 `evaluation`이 `null`이다.
+
+`false_positive_reduction`은 기준 규칙의 오탐 건수에서 SCCE의 오탐 건수를 뺀 값이다. 양수는 감소, 음수는 증가를 뜻한다.
+`false_positive_reduction_pct`는 이 차이를 기준 규칙의 오탐 건수로 나눈 백분율이다. 기준 규칙의 오탐이 0건이면
+건수 차이는 그대로 제공하고 백분율은 `null`로 표시한다.
