@@ -37,18 +37,20 @@ def _time_clusters(logs: list) -> list:
     return clusters
 
 
-def detect_campaigns(stealers: list, vendors: list, split_by_time: bool = True) -> list:
+def detect_campaigns(stealers: list, vendors: list, split_by_time: bool = True, *, as_of: date | None = None) -> list:
     """
     (stealer_family, c2_host) 별로 로그를 묶고, 그 안을 시간 간격으로 다시 나눈 뒤,
     2개 이상 서로 다른 협력사가 같은 시간 묶음에 걸리면 캠페인으로 인정.
     split_by_time=False 는 시간 분할 전의 동작(평가 비교용, scripts/robustness_eval.py).
+    as_of 지정 시 그날까지 관측된 로그로만 묶음을 구성한다.
     """
     vname = {v["vendor_id"]: v["name"] for v in vendors}
+    cutoff = as_of.isoformat() if as_of else None
     groups = {}
     for log in stealers:
         c2 = log.get("c2_host")
         vid = log.get("vendor_id")
-        if not (c2 and vid):
+        if not (c2 and vid) or (cutoff and log["infection_date"] > cutoff):
             continue
         key = (log.get("stealer_family"), c2)
         groups.setdefault(key, []).append(log)
@@ -68,7 +70,9 @@ def detect_campaigns(stealers: list, vendors: list, split_by_time: bool = True) 
                 continue
             actor = next((l.get("threat_actor") for l in logs if l.get("threat_actor")), None)
             # ID는 관측값으로만 만든다(정답 라벨을 읽지 않는다): 스틸러 계열 · 첫 감염일 · C2 해시.
-            first = min(dates)
+            first_log = min(logs, key=lambda log: log["infection_date"])
+            first = first_log["infection_date"]
+            detected_on = min(log["infection_date"] for log in logs if log["vendor_id"] != first_log["vendor_id"])
             campaign_id = (f"CAMP-{str(family).upper()}-{first[2:4]}{first[5:7]}{first[8:10]}-"
                            f"{hashlib.sha1(str(c2).encode()).hexdigest()[:4].upper()}")
             # 신뢰도: 걸린 업체 수 + 시간 밀집 + 명시적 태그
@@ -82,7 +86,8 @@ def detect_campaigns(stealers: list, vendors: list, split_by_time: bool = True) 
                 "affected_count": len(vids),
                 "machines": [l["machine_id"] for l in logs],
                 "log_ids": [l.get("log_id") for l in logs],
-                "first_seen": min(dates),
+                "first_seen": first,
+                "detected_on": detected_on,
                 "last_seen": max(dates),
                 "span_days": span,
                 "confidence": round(conf, 2),

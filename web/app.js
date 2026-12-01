@@ -637,7 +637,7 @@
     const W = 1000, H = 120, pad = 12;
     const n = st.snaps.length;
     const maxR = Math.max(1, ...st.snaps.map(s => s.risk_index));
-    const X = i => (i / (n - 1)) * W;
+    const X = i => n === 1 ? W / 2 : (i / (n - 1)) * W;
     const Y = r => H - pad - (r / maxR) * (H - pad * 2);
     const pts = st.snaps.map((s, i) => [X(i), Y(s.risk_index)]);
 
@@ -687,7 +687,7 @@
 
     // early-warning banner
     const ew = $("#replay-ew");
-    if (st.ewIdx >= 0 && st.idx >= st.ewIdx) {
+    if (s.campaign_detected) {
       const fam = st.primary ? st.primary.stealer_family : "campaign";
       ew.classList.add("show");
       ew.innerHTML = `<span class="dot"></span>조율된 ${esc(fam)} 공급망 캠페인 탐지` +
