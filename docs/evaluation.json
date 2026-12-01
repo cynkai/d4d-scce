@@ -4,47 +4,47 @@
       "worlds": 200,
       "background_logs": 40,
       "truth_campaigns": 403,
-      "detected": 529,
-      "true_positive": 390,
-      "micro_precision": 0.737,
-      "micro_recall": 0.968,
-      "precision_worlds": 200,
+      "detected": 481,
+      "true_positive": 368,
+      "micro_precision": 0.765,
+      "micro_recall": 0.913,
+      "precision_worlds": 196,
       "recall_worlds": 200,
-      "precision_mean": 0.784,
+      "precision_mean": 0.806,
       "precision_p10": 0.5,
-      "recall_mean": 0.972,
-      "recall_p10": 1.0,
-      "worlds_perfect": 91,
+      "recall_mean": 0.916,
+      "recall_p10": 0.667,
+      "worlds_perfect": 93,
       "lead_days_metric": "matched_episode_two_truth_vendors_v1",
-      "lead_days_samples": 390,
+      "lead_days_samples": 368,
       "lead_days_median": 2.0,
       "lead_days_p10": 0,
       "lead_days_p90": 11,
-      "lead_days_zero_share": 0.379,
+      "lead_days_zero_share": 0.394,
       "by_confidence": [
         {
           "min_confidence": 0.0,
-          "precision": 0.737,
-          "recall": 0.968,
-          "detected": 529
+          "precision": 0.765,
+          "recall": 0.913,
+          "detected": 481
         },
         {
           "min_confidence": 0.85,
-          "precision": 0.739,
-          "recall": 0.968,
-          "detected": 528
+          "precision": 0.767,
+          "recall": 0.913,
+          "detected": 480
         },
         {
           "min_confidence": 0.9,
-          "precision": 0.984,
-          "recall": 0.628,
-          "detected": 257
+          "precision": 0.987,
+          "recall": 0.566,
+          "detected": 231
         },
         {
           "min_confidence": 0.95,
-          "precision": 0.984,
-          "recall": 0.628,
-          "detected": 257
+          "precision": 0.987,
+          "recall": 0.566,
+          "detected": 231
         }
       ]
     },
@@ -52,47 +52,47 @@
       "worlds": 200,
       "background_logs": 120,
       "truth_campaigns": 384,
-      "detected": 1325,
-      "true_positive": 373,
-      "micro_precision": 0.282,
-      "micro_recall": 0.971,
+      "detected": 1151,
+      "true_positive": 345,
+      "micro_precision": 0.3,
+      "micro_recall": 0.898,
       "precision_worlds": 200,
       "recall_worlds": 200,
-      "precision_mean": 0.303,
-      "precision_p10": 0.125,
-      "recall_mean": 0.965,
-      "recall_p10": 1.0,
-      "worlds_perfect": 2,
+      "precision_mean": 0.32,
+      "precision_p10": 0.143,
+      "recall_mean": 0.886,
+      "recall_p10": 0.5,
+      "worlds_perfect": 3,
       "lead_days_metric": "matched_episode_two_truth_vendors_v1",
-      "lead_days_samples": 373,
+      "lead_days_samples": 345,
       "lead_days_median": 2,
       "lead_days_p10": 0,
-      "lead_days_p90": 10,
+      "lead_days_p90": 11,
       "lead_days_zero_share": 0.365,
       "by_confidence": [
         {
           "min_confidence": 0.0,
-          "precision": 0.282,
-          "recall": 0.971,
-          "detected": 1325
+          "precision": 0.3,
+          "recall": 0.898,
+          "detected": 1151
         },
         {
           "min_confidence": 0.85,
-          "precision": 0.284,
-          "recall": 0.969,
-          "detected": 1310
+          "precision": 0.302,
+          "recall": 0.896,
+          "detected": 1138
         },
         {
           "min_confidence": 0.9,
-          "precision": 0.878,
-          "recall": 0.654,
-          "detected": 286
+          "precision": 0.894,
+          "recall": 0.57,
+          "detected": 245
         },
         {
           "min_confidence": 0.95,
-          "precision": 0.878,
-          "recall": 0.654,
-          "detected": 286
+          "precision": 0.894,
+          "recall": 0.57,
+          "detected": 245
         }
       ]
     }
@@ -102,47 +102,47 @@
       "worlds": 200,
       "background_logs": 40,
       "truth_campaigns": 403,
-      "detected": 374,
-      "true_positive": 213,
-      "micro_precision": 0.57,
-      "micro_recall": 0.529,
-      "precision_worlds": 177,
+      "detected": 365,
+      "true_positive": 215,
+      "micro_precision": 0.589,
+      "micro_recall": 0.533,
+      "precision_worlds": 175,
       "recall_worlds": 200,
-      "precision_mean": 0.585,
+      "precision_mean": 0.606,
       "precision_p10": 0.0,
-      "recall_mean": 0.521,
+      "recall_mean": 0.531,
       "recall_p10": 0.0,
-      "worlds_perfect": 28,
+      "worlds_perfect": 30,
       "lead_days_metric": "matched_episode_two_truth_vendors_v1",
-      "lead_days_samples": 213,
+      "lead_days_samples": 215,
       "lead_days_median": 2,
       "lead_days_p10": 0,
       "lead_days_p90": 11,
-      "lead_days_zero_share": 0.333,
+      "lead_days_zero_share": 0.377,
       "by_confidence": [
         {
           "min_confidence": 0.0,
-          "precision": 0.57,
-          "recall": 0.529,
-          "detected": 374
+          "precision": 0.589,
+          "recall": 0.533,
+          "detected": 365
         },
         {
           "min_confidence": 0.85,
-          "precision": 0.778,
-          "recall": 0.514,
-          "detected": 266
+          "precision": 0.798,
+          "recall": 0.521,
+          "detected": 263
         },
         {
           "min_confidence": 0.9,
           "precision": 1.0,
-          "recall": 0.357,
-          "detected": 144
+          "recall": 0.337,
+          "detected": 136
         },
         {
           "min_confidence": 0.95,
           "precision": 1.0,
-          "recall": 0.357,
-          "detected": 144
+          "recall": 0.337,
+          "detected": 136
         }
       ]
     },
@@ -150,47 +150,47 @@
       "worlds": 200,
       "background_logs": 120,
       "truth_campaigns": 384,
-      "detected": 367,
-      "true_positive": 50,
-      "micro_precision": 0.136,
-      "micro_recall": 0.13,
+      "detected": 387,
+      "true_positive": 64,
+      "micro_precision": 0.165,
+      "micro_recall": 0.167,
       "precision_worlds": 175,
       "recall_worlds": 200,
-      "precision_mean": 0.128,
+      "precision_mean": 0.155,
       "precision_p10": 0.0,
-      "recall_mean": 0.137,
+      "recall_mean": 0.169,
       "recall_p10": 0.0,
       "worlds_perfect": 3,
       "lead_days_metric": "matched_episode_two_truth_vendors_v1",
-      "lead_days_samples": 50,
+      "lead_days_samples": 64,
       "lead_days_median": 1.0,
       "lead_days_p10": 0,
       "lead_days_p90": 10,
-      "lead_days_zero_share": 0.48,
+      "lead_days_zero_share": 0.469,
       "by_confidence": [
         {
           "min_confidence": 0.0,
-          "precision": 0.136,
-          "recall": 0.13,
-          "detected": 367
+          "precision": 0.165,
+          "recall": 0.167,
+          "detected": 387
         },
         {
           "min_confidence": 0.85,
-          "precision": 0.276,
-          "recall": 0.125,
-          "detected": 174
+          "precision": 0.318,
+          "recall": 0.161,
+          "detected": 195
         },
         {
           "min_confidence": 0.9,
-          "precision": 0.771,
-          "recall": 0.07,
-          "detected": 35
+          "precision": 0.81,
+          "recall": 0.089,
+          "detected": 42
         },
         {
           "min_confidence": 0.95,
-          "precision": 0.771,
-          "recall": 0.07,
-          "detected": 35
+          "precision": 0.81,
+          "recall": 0.089,
+          "detected": 42
         }
       ]
     }

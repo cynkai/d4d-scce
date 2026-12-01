@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "src"))
 import generate_synthetic as gen  # noqa: E402
 from correlation import detect_campaigns  # noqa: E402
 from evaluation import match_campaigns  # noqa: E402
+from matcher import attribute_stealers, build_domain_index  # noqa: E402
 
 TODAY = gen.TODAY
 NOISE = {"low": 40, "high": 120}  # 배경 감염 로그 수
@@ -128,7 +129,8 @@ def run(worlds, n_background, split_by_time=True):
     by_threshold = {t: {"det": 0, "tp": 0, "truth": 0} for t in THRESHOLDS}
     for seed in range(1, worlds + 1):
         vendors, raw, truth = build_world(seed, n_background)
-        detected = detect_campaigns(raw, vendors, split_by_time=split_by_time)
+        observed = attribute_stealers(raw, build_domain_index(vendors))
+        detected = detect_campaigns(observed, vendors, split_by_time=split_by_time)
         for t in THRESHOLDS:
             mt = match_campaigns([d for d in detected if d["confidence"] >= t], truth)
             by_threshold[t]["det"] += mt["detected"]
@@ -188,8 +190,9 @@ def render(results, worlds):
         "`python3 scripts/robustness_eval.py` 로 다시 만들 수 있다(결정적: 시드 1~"
         f"{worlds}). 세계 구성과 채점 방식은 스크립트 첫머리에 있다. 요약하면 세계마다 진짜",
         "캠페인 1~3개(협력사 2~4곳, 확산 2~30일)를 심고, 같은 C2 풀을 쓰는 배경 감염과",
-        "'흩어진 동일 C2'·'한 협력사 내 다중 감염' 함정을 섞는다. 탐지기는 원시 로그만 보고,",
-        "탐지와 정답은 구성 로그 Jaccard ≥ 0.5 로 1:1 짝짓는다.",
+        "'흩어진 동일 C2'·'한 협력사 내 다중 감염' 함정을 섞는다. 보고서와 같은 도메인 매처가",
+        "자격증명 URL에서 한 협력사를 식별한 로그로 캠페인을 탐지한다. 생성기의 원래 협력사 정보는",
+        "리드타임을 채점할 때 사용한다. 탐지와 정답은 구성 로그 Jaccard ≥ 0.5 로 1:1 짝짓는다.",
         "",
         "## 결과",
         "",
