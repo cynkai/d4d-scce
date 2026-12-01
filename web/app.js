@@ -187,27 +187,29 @@
   function applyRankFilter() {
     if (!REPORT) return;
     const q = rankState.q.trim().toLowerCase();
-    let list = REPORT.ranked_vendors.filter(v => {
-      if (rankState.status !== "ALL" && statusKey(v.status) !== rankState.status) return false;
-      if (q && !v.name.toLowerCase().includes(q) && !v.vendor_id.toLowerCase().includes(q)) return false;
-      return true;
+    const vendors = REPORT.ranked_vendors;
+    const rows = vendors.map((vendor, index) => ({
+      vendor, rank: Number.isInteger(vendor.rank_analytics?.rank) ? vendor.rank_analytics.rank : index + 1,
+    })).filter(({vendor}) => {
+      if (rankState.status !== "ALL" && statusKey(vendor.status) !== rankState.status) return false;
+      return !q || vendor.name.toLowerCase().includes(q) || vendor.vendor_id.toLowerCase().includes(q);
     });
-    if (rankState.sort === "score_asc") list = list.slice().sort((a, b) => a.risk_score - b.risk_score);
-    else if (rankState.sort === "name") list = list.slice().sort((a, b) => a.name.localeCompare(b.name, "ko"));
-    else list = list.slice().sort((a, b) => b.risk_score - a.risk_score);
-    const maxScore = Math.max(1, ...REPORT.ranked_vendors.map(v => v.risk_score));
-    renderRanked(list, maxScore);
+    if (rankState.sort === "score_asc") rows.sort((a, b) => a.vendor.risk_score - b.vendor.risk_score);
+    else if (rankState.sort === "name") rows.sort((a, b) => a.vendor.name.localeCompare(b.vendor.name, "ko"));
+    else rows.sort((a, b) => b.vendor.risk_score - a.vendor.risk_score);
+    const maxScore = vendors.reduce((max, v) => Math.max(max, v.risk_score), 0);
+    renderRanked(rows, maxScore);
   }
 
-  function renderRanked(vendors, maxScore) {
+  function renderRanked(rows, maxScore) {
     const body = $("#rank-body"); body.innerHTML = "";
-    $("#rank-count").textContent = `${vendors.length}개`;
-    if (!vendors.length) {
+    $("#rank-count").textContent = `${rows.length}개`;
+    if (!rows.length) {
       body.innerHTML = `<div class="detail-empty">조건에 맞는 협력사가 없습니다.</div>`;
       return;
     }
-    vendors.forEach((v, i) => {
-      const pct = Math.max(3, Math.round((v.risk_score / maxScore) * 100));
+    rows.forEach(({vendor: v, rank}, i) => {
+      const pct = maxScore > 0 ? v.risk_score / maxScore * 100 : 0;
       const crit = v.status.startsWith("CRITICAL");
       const row = el("div", "vrow" + (crit ? " crit" : ""));
       row.dataset.vid = v.vendor_id;
@@ -215,7 +217,7 @@
       const mitres = (v.mitre || []).slice(0, 3)
         .map(m => `<span class="chip mitre">${esc(m.technique_id)}</span>`).join("");
       row.innerHTML = `
-        <div class="rank">${String(i + 1).padStart(2, "0")}</div>
+        <div class="rank">${String(rank).padStart(2, "0")}</div>
         <div class="vmain">
           <div class="name">${esc(v.name)}</div>
           <div class="meta">${v.tier}차 · ${esc(v.criticality)} · conf ${v.confidence.score}</div>
@@ -296,8 +298,10 @@
       }
       if (ra) {
         const t = ra.trajectory || {};
-        chips.push(`<span class="rc rc-rank">순위 ${ra.rank}/${ra.of} · 상위 ${100 - ra.percentile + Math.round(100/ra.of)}%</span>`);
-        chips.push(`<span class="rc rc-share">포트폴리오 위험 ${ra.portfolio_share_pct}%</span>`);
+        const topPct = ra.rank / ra.of * 100;
+        const share = ra.portfolio_share_pct;
+        chips.push(`<span class="rc rc-rank">순위 ${ra.rank}/${ra.of} · 상위 ${topPct < 1 ? "1% 미만" : Math.round(topPct) + "%"}</span>`);
+        chips.push(`<span class="rc rc-share">포트폴리오 위험 비중 ${Number.isFinite(share) ? share + "%" : "산출 불가"}</span>`);
         chips.push(`<span class="rc rc-traj rc-${t.state}">${esc(t.label || "")}</span>`);
       }
       strip.innerHTML = chips.join("");

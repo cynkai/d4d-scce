@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+from statistics import median
 import sys
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -256,15 +257,13 @@ def _build_evaluation(campaigns, replay_data, stealers, truth):
 
 
 def _build_rank_analytics(ranked):
-    """
-    업체별 위험순위를 '정렬된 리스트'에서 '비교 가능한 분석'으로 격상 (branch 4).
-    각 업체에 백분위·포트폴리오 기여도·중앙값 대비·위험 궤적을 부여.
-    """
+    """전체 협력사의 위험점수를 기준으로 순위, 위험 비중, 중앙값과의 차이를 계산한다."""
+    if not ranked:
+        return {"median_score": None, "total_portfolio_risk": 0.0}
     n = len(ranked)
     scores = [r["risk_score"] for r in ranked]
-    total = sum(scores) or 1.0
-    srt = sorted(scores)
-    median = srt[n // 2] if n else 0.0
+    total = sum(scores)
+    median_score = median(scores)
 
     def _trajectory(row):
         incs = row.get("active_incidents", [])
@@ -283,12 +282,12 @@ def _build_rank_analytics(ranked):
         row["rank_analytics"] = {
             "rank": rank,
             "of": n,
-            "percentile": round((n - i) / n * 100) if n else 0,
-            "portfolio_share_pct": round(row["risk_score"] / total * 100, 1),
-            "vs_median": round(row["risk_score"] - median, 1),
+            "percentile": round((n - i) / n * 100),
+            "portfolio_share_pct": round(row["risk_score"] / total * 100, 1) if total else None,
+            "vs_median": round(row["risk_score"] - median_score, 2),
             "trajectory": _trajectory(row),
         }
-    return {"median_score": round(median, 1), "total_portfolio_risk": round(total, 1)}
+    return {"median_score": round(median_score, 2), "total_portfolio_risk": round(total, 1)}
 
 
 def run(source="mock", write=True, **kw):
