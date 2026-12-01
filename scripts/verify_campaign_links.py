@@ -35,18 +35,19 @@ def vendor_campaigns(page: Page, root: Path) -> None:
 def noncritical_pivots(page: Page, root: Path) -> None:
     report = json.loads((root / "data/report.json").read_text(encoding="utf-8"))
     page.locator('[data-view="investigate"]').click()
-    for vendor_id in ("V009", "V011"):
-        vendor = next(v for v in report["ranked_vendors"] if v["vendor_id"] == vendor_id)
-        assert not vendor["status"].startswith("CRITICAL")
-        campaign = next(c for c in report["campaigns"]
-                        if any(v["vendor_id"] == vendor_id for v in c["affected_vendors"]))
-        for key, title in (("camp:" + campaign["campaign_id"], campaign["campaign_id"]),
-                           ("c2:" + campaign["c2_host"], campaign["c2_host"])):
-            page.locator(f'.ent[data-k="{key}"]').click()
-            page.locator(f'#invest-detail .pivot[data-k="vendor:{vendor_id}"]').click()
-            expect(page.locator("#invest-detail .dt-name")).to_have_text(vendor["name"])
-            page.locator(f'#invest-detail .pivot[data-k="{key}"]').click()
-            expect(page.locator("#invest-detail .dt-name")).to_have_text(title)
+    vendor = next(v for v in report["ranked_vendors"] if v["vendor_id"] == "V009")
+    assert not vendor["status"].startswith("CRITICAL")
+    campaign = next(c for c in report["campaigns"]
+                    if any(v["vendor_id"] == "V009" for v in c["affected_vendors"]))
+    for key, title in (("camp:" + campaign["campaign_id"], campaign["campaign_id"]),
+                       ("c2:" + campaign["c2_host"], campaign["c2_host"])):
+        page.locator(f'.ent[data-k="{key}"]').click()
+        # S00036 carries a V011 label but its credential hosts are outside the inventory.
+        expect(page.locator('#invest-detail .pivot[data-k="vendor:V011"]')).to_have_count(0)
+        page.locator('#invest-detail .pivot[data-k="vendor:V009"]').click()
+        expect(page.locator("#invest-detail .dt-name")).to_have_text(vendor["name"])
+        page.locator(f'#invest-detail .pivot[data-k="{key}"]').click()
+        expect(page.locator("#invest-detail .dt-name")).to_have_text(title)
 
 
 def make_fixture(root: Path, destination: Path, *, legacy: bool = False) -> None:

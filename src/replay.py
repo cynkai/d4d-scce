@@ -14,10 +14,10 @@
 from datetime import timedelta
 
 from correlation import detect_campaigns
+from matcher import vendor_scopes
 from report_dates import REPORT_DATE as TODAY, parse_day
+from scoring import ACTIVE_WINDOW_DAYS, HIGH_CATEGORIES
 
-ACTIVE_WINDOW = 30
-HIGH = {"vpn", "sso", "admin_panel", "cloud_console", "code_repo"}
 CROWN_JEWEL = "태성회로"
 
 
@@ -33,6 +33,14 @@ def build_replay(vendors, leaks, stealers, days=32, *, campaigns=None):
     ew_day = primary["detected_on"] if primary else None
     hero_peak = min((log["infection_date"] for log in prim_logs if log["vendor_id"] == cj_id), default=None)
 
+    scoped_observations = []
+    for log in stealers:
+        day = parse_day(log["infection_date"])
+        for scoped in vendor_scopes(log):
+            high = sorted({c["category"] for c in scoped.get("credentials", [])
+                           if c["category"] in HIGH_CATEGORIES})
+            scoped_observations.append((day, scoped, high))
+
     start = TODAY - timedelta(days=days)
     snaps = []
 
@@ -41,15 +49,9 @@ def build_replay(vendors, leaks, stealers, days=32, *, campaigns=None):
         L = [x for x in leaks if parse_day(x["first_seen"]) <= d]
         S = [x for x in stealers if parse_day(x["infection_date"]) <= d]
 
-        # as-of 활성 침해(전체) — 화면 통계·상태 표시용(배경 신호 포함, 정상)
-        active = []
-        for log in S:
-            if not log.get("vendor_id"):
-                continue
-            if parse_day(log["infection_date"]) < d - timedelta(days=ACTIVE_WINDOW):
-                continue
-            if {c["category"] for c in log.get("credentials", [])} & HIGH:
-                active.append(log)
+        window_start = d - timedelta(days=ACTIVE_WINDOW_DAYS)
+        active_count = sum(1 for day, _, high in scoped_observations
+                           if high and window_start <= day <= d)
 
         # 주 캠페인 as-of 확산 (걸린 협력사 수)
         prim_vendors = {l["vendor_id"] for l in prim_logs if parse_day(l["infection_date"]) <= d}
@@ -57,10 +59,10 @@ def build_replay(vendors, leaks, stealers, days=32, *, campaigns=None):
         campaign_detected = prim_count >= 2
 
         # 위험 지수(리플레이 시각화용): 활성 + 주캠페인 확산이 주도, 배경은 소량
-        risk = len(active) * 45 + prim_count * 18 + len(S) * 0.8
-        if hero_peak == d.isoformat() or (campaign_detected and len(active) >= 2):
+        risk = active_count * 45 + prim_count * 18 + len(S) * 0.8
+        if hero_peak == d.isoformat() or (campaign_detected and active_count >= 2):
             status = "critical"
-        elif campaign_detected or active:
+        elif campaign_detected or active_count:
             status = "warning"
         elif S:
             status = "elevated"
@@ -69,13 +71,12 @@ def build_replay(vendors, leaks, stealers, days=32, *, campaigns=None):
 
         # 당일 이벤트(티커)
         events = []
-        for log in S:
-            if log["infection_date"] == d.isoformat() and log.get("vendor_id"):
-                cats = sorted({c["category"] for c in log.get("credentials", []) if c["category"] in HIGH})
+        for day, log, high in scoped_observations:
+            if day == d:
                 events.append({
                     "kind": "stealer",
                     "label": f"{vname.get(log['vendor_id'], log['vendor_id'])} · {log['stealer_family']} 감염"
-                             + (f" (HIGH: {', '.join(cats)})" if cats else ""),
+                             + (f" (HIGH: {', '.join(high)})" if high else ""),
                     "campaign": log.get("log_id") in member_ids,
                 })
         leak_today = sum(1 for x in L if x["first_seen"] == d.isoformat() and x.get("vendor_id"))
@@ -86,7 +87,7 @@ def build_replay(vendors, leaks, stealers, days=32, *, campaigns=None):
             "date": d.isoformat(),
             "exposed_credentials": len(L),
             "infected_machines": len(S),
-            "active_compromises": len(active),
+            "active_compromises": active_count,
             "campaign_spread": prim_count,
             "campaign_detected": campaign_detected,
             "risk_index": round(risk, 1),
