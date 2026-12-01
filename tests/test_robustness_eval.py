@@ -1,0 +1,121 @@
+from datetime import date
+
+import pytest
+
+import robustness_eval as benchmark
+from correlation import detect_campaigns
+from evaluation import match_campaigns
+
+
+class ObservedLog(benchmark.CampaignLog):
+    machine_id: str
+    c2_host: str
+    stealer_family: str
+
+
+def log(lid: str, vendor: str, day: str) -> ObservedLog:
+    return {"log_id": lid, "machine_id": lid, "vendor_id": vendor,
+            "infection_date": day, "c2_host": "192.0.2.1", "stealer_family": "RedLine"}
+
+
+def test_lead_time_starts_in_matched_episode_when_earliest_vendor_is_isolated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vendors = [{"vendor_id": f"V{i}", "name": f"vendor{i}"} for i in range(3)]
+    logs = [log(str(i), f"V{i}", f"2026-06-{day}") for i, day in enumerate(["01", "20", "25"])]
+    truth = [{"campaign_id": "T1", "log_ids": [entry["log_id"] for entry in logs]}]
+    monkeypatch.setattr(benchmark, "build_world", lambda seed, noise: (vendors, logs, truth))
+
+    result = benchmark.run(1, 0)
+    replay = [detect_campaigns(logs[:count], vendors) for count in (1, 2, 3)]
+
+    assert replay[:2] == [[], []]
+    assert len(replay[2]) == 1
+    assert set(replay[2][0]["log_ids"]) == {"1", "2"}
+    assert result["true_positive"] == 1
+    assert result["micro_precision"] == result["micro_recall"] == 1.0
+    assert result["lead_days_median"] == 0
+    assert result["lead_days_samples"] == 1
+
+
+def test_background_alert_waits_for_two_truth_vendors() -> None:
+    vendors = [{"vendor_id": f"V{i}", "name": f"vendor{i}"} for i in range(1, 4)]
+    background = [log("x", "V1", "2026-06-01"), log("y", "V2", "2026-06-02")]
+    truth = [log("a", "V1", "2026-06-05"), log("b", "V2", "2026-06-10"),
+             log("c", "V3", "2026-06-15")]
+    episode = detect_campaigns(background + truth, vendors)[0]
+
+    assert episode["detected_on"] == "2026-06-02"
+    assert benchmark.lead_days(truth, episode["log_ids"]) == 5
+
+
+@pytest.mark.parametrize(("matched_ids", "expected"), [
+    (["a", "a2", "b", "b2", "c"], 10),
+    (["a2", "b2", "c"], -5),
+    (["a", "a2"], None),
+])
+def test_vendor_first_dates_handle_duplicates_and_late_episodes(
+    matched_ids: list[str], expected: int | None,
+) -> None:
+    truth = [log("b2", "V2", "2026-06-25"), log("a", "V1", "2026-06-01"),
+             log("c", "V3", "2026-06-20"), log("a2", "V1", "2026-06-26"),
+             log("b", "V2", "2026-06-10")]
+
+    assert benchmark.lead_days(truth, matched_ids) == expected
+
+
+def test_matched_campaign_with_one_truth_vendor_is_excluded_from_timing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vendors = [{"vendor_id": f"V{i}", "name": f"vendor{i}"} for i in (1, 2)]
+    logs = [log("a", "V1", "2026-06-01"), log("a2", "V1", "2026-06-02"),
+            log("x", "V2", "2026-06-03")]
+    truth = [{"campaign_id": "T1", "log_ids": ["a", "a2"]}]
+    monkeypatch.setattr(benchmark, "build_world", lambda seed, noise: (vendors, logs, truth))
+
+    result = benchmark.run(1, 0)
+
+    assert result["true_positive"] == 1
+    assert result["lead_days_samples"] == 0
+    assert result["lead_days_median"] is None
+    assert result["lead_days_p10"] is None
+    assert result["lead_days_p90"] is None
+    assert result["lead_days_zero_share"] is None
+    by_noise = dict.fromkeys(benchmark.NOISE, result)
+    report = benchmark.render({"current": by_noise, "without_time_split": by_noise}, 1)
+    assert "| low | 0/1 | — | — | — | — |" in report
+
+
+@pytest.mark.parametrize("split_by_time", [True, False])
+@pytest.mark.parametrize("background", [40, 120])
+def test_episode_timing_agrees_with_actual_as_of_detection(
+    split_by_time: bool, background: int,
+) -> None:
+    for seed in range(1, 11):
+        vendors, raw, truths = benchmark.build_world(seed, background)
+        final = detect_campaigns(raw, vendors, split_by_time=split_by_time)
+        matches = match_campaigns(final, truths)["matches"]
+        by_id = {entry["log_id"]: entry for entry in raw}
+        days = sorted({entry["infection_date"] for entry in raw})
+
+        # Use the detector itself as an oracle for which days qualify.
+        replay = [(day, detect_campaigns([entry for entry in raw if entry["infection_date"] <= day],
+                                        vendors, split_by_time=split_by_time)) for day in days]
+
+        for matched in matches:
+            truth = next(t for t in truths if t["campaign_id"] == matched["truth"])
+            episode = next(d for d in final if d["campaign_id"] == matched["detected"])
+            truth_ids, episode_ids = set(truth["log_ids"]), set(episode["log_ids"])
+            eligible_days = [
+                day for day, detected in replay
+                if any(set(d["log_ids"]) <= episode_ids and
+                       len({by_id[lid]["vendor_id"] for lid in set(d["log_ids"]) & truth_ids}) >= 2
+                       for d in detected)
+            ]
+            truth_logs = [by_id[lid] for lid in truth_ids]
+            first_dates = {}
+            for entry in sorted(truth_logs, key=lambda item: item["infection_date"]):
+                first_dates.setdefault(entry["vendor_id"], entry["infection_date"])
+            expected = ((date.fromisoformat(max(first_dates.values())) -
+                         date.fromisoformat(eligible_days[0])).days if eligible_days else None)
+            assert benchmark.lead_days(truth_logs, episode["log_ids"]) == expected
