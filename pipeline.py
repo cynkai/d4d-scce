@@ -175,12 +175,12 @@ def _build_response_impact(row):
         add("협력사/원청 동시 통보 및 전수 모니터링", 8, ["credential reuse", "partner spread"])
     add("MFA 강제 적용 및 30일 소급 로그인 감사", 6, ["valid-account abuse"])
     total = min(max(pre - 12, 0), sum(a["risk_reduction"] for a in actions))
-    residual = round(max(12, pre - total), 1)
+    residual = round(pre - total, 1)
     return {
         "pre_risk": round(pre, 1),
         "residual_risk": residual,
         "risk_reduction": round(pre - residual, 1),
-        "risk_reduction_pct": round(((pre - residual) / pre) * 100) if pre else 0,
+        "risk_reduction_pct": round(((pre - residual) / pre) * 100) if pre else None,
         "actions": actions,
         "blocked_paths": sorted({b for a in actions for b in a["blocks"]})[:8],
         "remaining_risk": [

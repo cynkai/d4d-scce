@@ -95,6 +95,14 @@ risk(vendor) =
 `null`이고 총점은 0이다. 전체 점수가 0이면 업체별 `portfolio_share_pct`는 `null`이다.
 전체 점수가 양수일 때 0점인 업체의 비중은 0%다.
 
+## 대응 조치 후 예상 잔여위험
+
+업체별 `response_impact`는 제안한 조치를 모두 적용했을 때의 모형 추정치다.
+`actions[].risk_reduction`은 각 조치에 배정한 점수다. 조치 전 점수가 12점을 넘으면
+12점까지의 차이와 조치 점수의 합 중 작은 값만큼 줄인다. 12점 이하이면 원래 점수를 유지한다.
+예를 들어 6.5점인 업체는 조치 후에도 6.5점이고, 예상 감소율은 0%다.
+조치 전 점수가 0이면 `risk_reduction`은 0점이고 `risk_reduction_pct`는 `null`이다.
+
 ## 활성 침해 평가
 
 `evaluation.active_compromise_detection`은 정답과 대조한 로그 수(`evaluated_logs`)와 TP, FP, FN, TN 건수를 제공한다.

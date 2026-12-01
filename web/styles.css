@@ -1087,7 +1087,7 @@ body{ animation: appIn .45s ease both; }
 .ap-step.st-risk { border-color:rgba(194,239,78,.22); background:rgba(194,239,78,.07); }
 .ap-arrow { align-self:center; color:var(--ink-faint); font-style:normal; font-family:var(--font-mono); }
 
-.impact-mini { display:grid; grid-template-columns: 1fr 34px 1fr 54px; align-items:center; gap:8px; margin:10px 0; padding:9px; border:1px solid rgba(194,239,78,.18); border-radius:14px; background:rgba(194,239,78,.055); }
+.impact-mini { display:grid; grid-template-columns: 1fr 34px 1fr max-content; align-items:center; gap:8px; margin:10px 0; padding:9px; border:1px solid rgba(194,239,78,.18); border-radius:14px; background:rgba(194,239,78,.055); }
 .impact-mini span { font-family:var(--font-mono); font-size:10px; color:var(--ink-faint); }
 .impact-mini b { color:var(--ink); font-size:13px; }
 .impact-mini i { height:2px; background:linear-gradient(90deg,var(--critical),var(--amber)); border-radius:99px; }
@@ -1099,6 +1099,22 @@ body{ animation: appIn .45s ease both; }
 .eval-grid b { display:block; margin-top:6px; font-size:28px; letter-spacing:-.04em; color:var(--accent); }
 .eval-grid small { display:block; margin-top:3px; color:var(--ink-dim); font-size:11px; }
 @media (max-width: 800px) { .ledger-row { grid-template-columns:1fr; } .ledger-score,.ledger-conf{text-align:left;} .eval-grid{grid-template-columns:1fr;} .impact-mini{grid-template-columns:1fr;} }
+
+@media screen and (max-width: 560px) {
+  .cmdbar { position: static; flex-wrap: wrap; gap: 6px 10px; padding: 8px 14px; }
+  .cmdbar > * { white-space: nowrap; }
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .wrap { width: 100%; min-width: 0; }
+  .rail { position: static; align-items: center; padding-block: 6px; }
+  .rail-brand { flex: none; margin: 0; padding: 0 8px; border: 0; }
+  .rail-brand .sub, .nav-indicator { display: none; }
+  .rail .nav { flex: none; width: auto; white-space: nowrap; }
+  .inc { grid-template-columns: minmax(0, 1fr); }
+  .inc-side { min-width: 0; align-items: stretch; }
+  .inc-actions { justify-content: flex-start; }
+  .brief-actions { flex-wrap: wrap; }
+  #view-brief td { overflow-wrap: anywhere; }
+}
 
 /* ==========================================================================
    커맨드 팔레트 (⌘K 빠른 이동)
