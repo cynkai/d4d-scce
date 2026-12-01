@@ -215,17 +215,19 @@ def _build_evaluation(campaigns, replay_data, stealers, truth):
     camp = evaluation.match_campaigns(campaigns, truth["campaigns"])
     ours, naive, decoy_total = evaluation.evaluate_active(stealers, truth["active_log_ids"])
     fp_reduction = naive["fp"] - ours["fp"]
-    fp_reduction_pct = round(fp_reduction / naive["fp"] * 100) if naive["fp"] else 0
+    fp_reduction_pct = 100 * fp_reduction / naive["fp"] if naive["fp"] else None
 
     return {
         "title": "Ground-Truth Evaluation (single synthetic scenario)",
         "campaign_detection": camp,
         "active_compromise_detection": {
+            "evaluated_logs": len(stealers),
             "ground_truth": ours["tp"] + ours["fn"],
             "detected": ours["tp"] + ours["fp"],
             "true_positive": ours["tp"],
             "false_positive": ours["fp"],
             "false_negative": ours["fn"],
+            "true_negative": ours["tn"],
             "precision": ours["precision"],
             "recall": ours["recall"],
             "f1": ours["f1"],
@@ -250,7 +252,7 @@ def _build_evaluation(campaigns, replay_data, stealers, truth):
             "정답셋은 생성기가 따로 기록한 ground_truth.json — 분석 엔진은 읽지 않는다",
             f"캠페인: 탐지 {camp['detected']}건 중 정답과 일치 {camp['true_positive']}건 "
             f"(정답 {camp['ground_truth']}건, 구성 로그 Jaccard ≥ {evaluation.MATCH_JACCARD})",
-            f"함정 {decoy_total}건(오래된 감염·LOW 전용) 포함 — 나이브 대비 오탐 {fp_reduction}건 감소",
+            f"활성 침해 오탐은 기준 규칙 {naive['fp']}건, SCCE {ours['fp']}건",
             "이 수치는 데모 시나리오 1개 기준이며, 정답이 설계된 합성 데이터라 실데이터보다 높게 나오기 쉽다",
         ],
     }

@@ -1193,6 +1193,17 @@
   // ==========================================================================
   //  인텔 브리프
   // ==========================================================================
+  function falsePositiveComparison(active) {
+    const baseline = active.naive_baseline.false_positive, current = active.false_positive;
+    if (!Number.isInteger(baseline) || !Number.isInteger(current)) return "비교 자료 없음";
+    const counts = `기준 규칙 ${baseline}건, SCCE ${current}건`;
+    const change = current - baseline;
+    const difference = change === 0 ? "변화 없음" : `${Math.abs(change)}건 ${change > 0 ? "증가" : "감소"}`;
+    if (baseline === 0) return `${counts} · ${difference} (기준 오탐 0건으로 변화율 산출 불가)`;
+    const rate = (Math.abs(change) / baseline).toLocaleString("ko-KR", {style: "percent", maximumSignificantDigits: 3});
+    return `${counts} · ${difference} (${rate})`;
+  }
+
   function renderBrief() {
     const R = REPORT, k = R.kpis, rp = R.replay || {};
     const crit = R.ranked_vendors.filter(v => v.status.startsWith("CRITICAL"));
@@ -1209,6 +1220,8 @@
     const cd = ev.campaign_detection || {};
     const ac = ev.active_compromise_detection || {};
     const lt = ev.lead_time || {};
+    // 이전 스냅샷은 양성 정답과 양성 판정이 모두 없어도 F1을 0으로 기록했다.
+    const f1 = ac.ground_truth === 0 && ac.detected === 0 ? null : ac.f1;
 
     const summary = primary
       ? `동일 C2(<b>${esc(primary.c2_host)}</b>)와 동일 인포스틸러(<b>${esc(primary.stealer_family)}</b>)를 이용한 ` +
@@ -1238,17 +1251,18 @@
         ${R.evaluation ? `<div class="eval-grid">
           <div><span>Campaign Recall</span><b>${evaluatedPercent(cd.recall)}</b><small>${cd.true_positive ?? "-"}/${cd.ground_truth ?? "-"} 정답 캠페인 탐지</small></div>
           <div><span>Campaign Precision</span><b>${evaluatedPercent(cd.precision)}</b><small>${cd.true_positive ?? "-"}/${cd.detected ?? "-"} 탐지 중 정답 일치</small></div>
-          <div><span>활성판정 Precision</span><b>${evaluatedPercent(ac.precision)}</b><small>우리 규칙 · FP ${ac.false_positive ?? "-"} / F1 ${ac.f1 ?? "-"}</small></div>
+          <div><span>활성판정 Precision</span><b>${evaluatedPercent(ac.precision)}</b><small>
+            ${Number.isInteger(ac.evaluated_logs) ? `평가 로그 ${ac.evaluated_logs}건<br>` : ""}
+            재현율 ${evaluatedPercent(ac.recall)} · F1 ${Number.isFinite(f1) ? f1 : "산출 불가"}<br>
+            오탐 ${esc(ac.false_positive ?? "—")}건 · 미탐 ${esc(ac.false_negative ?? "—")}건</small></div>
           <div><span>Lead Time</span><b>${leadTiming(lt.primary_lead_days)}</b><small>${esc(lt.early_warning_day || "-")} → ${esc(lt.hero_peak_day || "-")}</small></div>
         </div>` : "<p>이 보고서에는 정답셋 대조 평가가 없다.</p>"}
         ${ac.naive_baseline ? `<p style="margin-top:10px">
-          나이브 탐지('회사 도메인 감염이면 활성')는 함정 <b>${ac.decoy_cases}건</b>(오래된 감염·LOW 전용 크리덴셜)을
-          모두 오탐해 정밀도 <b>${evaluatedPercent(ac.naive_baseline.precision)}</b>(오탐 ${ac.naive_baseline.false_positive}건)에 그친다.
-          우리 스코어링 규칙(최근 30일 + HIGH 크리덴셜)은 이 오탐을
-          <b>${ac.false_positive_reduction_pct}% (${ac.false_positive_reduction}건)</b> 제거했다. 이 규칙의 정밀도는 ${evaluatedPercent(ac.precision)}이다.
-          단, 활성 침해 정답은 생성기가 같은 기준(최근 30일 + HIGH 크리덴셜)으로 정한 것이라
-          이 수치는 탐지 능력보다 규칙 구현을 확인하는 성격이다. 캠페인은 구성 로그 일치(Jaccard ≥ 0.5)로 채점하며,
-          무작위 시나리오 200개에서의 분포는 docs/EVALUATION.md 에 있다.</p>` : ""}
+          기준 규칙은 회사 도메인 감염을 모두 활성 침해로 판정한다. 기준 규칙 정밀도 <b>${evaluatedPercent(ac.naive_baseline.precision)}</b>.<br>
+          오탐 비교 <b>${falsePositiveComparison(ac)}</b>.</p>` : ""}
+        ${R.evaluation ? `<p>활성 침해 정답은 판정 규칙과 같은 기준(최근 30일 + HIGH 크리덴셜)으로 생성한다.
+          이 수치는 합성 자료에서 규칙이 의도대로 작동하는지 보여준다. 캠페인은 구성 로그의 Jaccard 유사도 0.5 이상을
+          기준으로 채점한다. 무작위 시나리오 200개의 결과는 docs/EVALUATION.md에 있다.</p>` : ""}
 
         <h3>4. 즉시 조치 대상 협력사</h3>
         <table><thead><tr><th>협력사</th><th>구분</th><th>공급 품목</th><th>위험점수</th><th>신뢰도</th></tr></thead>
