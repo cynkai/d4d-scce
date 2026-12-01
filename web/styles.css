@@ -1112,6 +1112,8 @@ body{ animation: appIn .45s ease both; }
   .inc { grid-template-columns: minmax(0, 1fr); }
   .inc-side { min-width: 0; align-items: stretch; }
   .inc-actions { justify-content: flex-start; }
+  .brief-actions { flex-wrap: wrap; }
+  #view-brief td { overflow-wrap: anywhere; }
 }
 
 /* ==========================================================================
