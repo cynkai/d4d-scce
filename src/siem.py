@@ -8,9 +8,7 @@ collect(원시 로그) → detect(룰 발화) 층. 이 스트림에서 탐지가
 """
 
 import random
-from datetime import date, timedelta
 
-TODAY = date(2026, 7, 4)
 HIGH = {"vpn", "sso", "admin_panel", "cloud_console", "code_repo"}
 CAT_KO = {"vpn": "VPN", "sso": "SSO", "admin_panel": "ERP/관리자", "cloud_console": "클라우드콘솔",
           "code_repo": "코드저장소", "webmail": "웹메일", "saas": "SaaS", "generic": "포털"}
@@ -76,6 +74,11 @@ def build_siem(vendors, leaks, stealers, campaigns, seed=42):
 
     # 시간순 정렬(오래된→최신)
     events.sort(key=lambda e: e["ts"])
+    window: str | None = None
+    if events:
+        first_day = events[0]["ts"][:10]
+        last_day = events[-1]["ts"][:10]
+        window = first_day if first_day == last_day else f"{first_day} ~ {last_day}"
     for i, e in enumerate(events, 1):
         e["id"] = f"E{i:05d}"
 
@@ -95,6 +98,6 @@ def build_siem(vendors, leaks, stealers, campaigns, seed=42):
             "by_severity": sev_count,
             "by_source": src_count,
             "rules_fired": sorted(rules),
-            "window": f"{(TODAY - timedelta(days=32)).isoformat()} ~ {TODAY.isoformat()}",
+            "window": window,
         },
     }
