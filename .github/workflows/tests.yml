@@ -28,3 +28,17 @@ jobs:
           python pipeline.py
           python scripts/robustness_eval.py
           git diff --exit-code -- data web/report_data.js docs/EVALUATION.md docs/evaluation.json
+
+  browser-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install isolated browser test dependency
+        run: pip install playwright==1.58.0
+      - name: Install Chromium headless shell
+        run: python -m playwright install --with-deps --only-shell chromium
+      - name: SIEM playback regression
+        run: python scripts/verify_siem_playback.py
