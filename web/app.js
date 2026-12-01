@@ -537,7 +537,7 @@
       const crit = n.type === "vendor" && n.status && n.status.startsWith("CRITICAL");
       const r = n.type === "campaign" ? 9 : (n.type === "vendor" ? 6 : 7);
       const g = sn("g", { class: "gnode" });
-      g.style.cursor = "pointer";
+      const key = graphEntityKey(n);
       g.style.transition = "opacity .2s ease";
 
       const halo = sn("circle", { cx: p.x, cy: p.y, r: r + 7, fill: COL[n.type] || "#6E8496", opacity: 0 });
@@ -586,12 +586,20 @@
         halo.setAttribute("opacity", "0");
         circle.setAttribute("r", r + (crit ? 2 : 0));
       });
-      g.addEventListener("click", () => {
-        const key = graphEntityKey(n);
-        showView("investigate");
-        if (!Object.keys(entityIndex).length) buildEntities();
-        if (entityIndex[key]) selectEntity(key);
-      });
+      if (entityIndex[key]) {
+        g.style.cursor = "pointer";
+        g.setAttribute("role", "button");
+        g.setAttribute("tabindex", "0");
+        g.setAttribute("aria-label", title.textContent);
+        const investigate = () => { showView("investigate"); selectEntity(key); };
+        g.addEventListener("click", investigate);
+        g.addEventListener("keydown", event => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            investigate();
+          }
+        });
+      }
 
       svg.appendChild(g);
       nodeEls[n.id] = { circle, label, group: g };
@@ -818,7 +826,7 @@
     }));
     (R.campaigns || []).forEach(c => items.push({
       type: "캠페인", label: c.campaign_id, sub: `${c.stealer_family} · ${c.affected_count}개 협력사`,
-      go: () => { showView("investigate"); if (!Object.keys(entityIndex).length) buildEntities();
+      go: () => { showView("investigate");
         selectEntity("camp:" + c.campaign_id); },
     }));
     const seen = new Set();
@@ -827,7 +835,7 @@
         seen.add("c2:" + c.c2_host);
         items.push({
           type: "C2", label: c.c2_host, sub: "Command & Control 인프라",
-          go: () => { showView("investigate"); if (!Object.keys(entityIndex).length) buildEntities();
+          go: () => { showView("investigate");
             selectEntity("c2:" + c.c2_host); },
         });
       }
@@ -835,7 +843,7 @@
         seen.add("actor:" + c.threat_actor);
         items.push({
           type: "행위자", label: c.threat_actor, sub: "위협 행위자(추정)",
-          go: () => { showView("investigate"); if (!Object.keys(entityIndex).length) buildEntities();
+          go: () => { showView("investigate");
             selectEntity("actor:" + c.threat_actor); },
         });
       }
@@ -924,24 +932,37 @@
   const ANALYSTS = ["김분석", "이대응", "박관제"];
   const SLA_MIN = 15;                          // CRITICAL 초동 대응 목표(분)
   let incidents = [];
+  let triageState = null;
 
-  function loadTriageState() { try { return JSON.parse(sessionStorage.getItem(TRIAGE_KEY) || "{}"); } catch (e) { return {}; } }
-  function saveTriageState(s) { try { sessionStorage.setItem(TRIAGE_KEY, JSON.stringify(s)); } catch (e) {} }
+  function saveTriageState(s) {
+    triageState = s;
+    try { sessionStorage.setItem(TRIAGE_KEY, JSON.stringify({ version: 2, entries: s })); } catch (e) {}
+  }
 
   function buildIncidents() {
-    const state = loadTriageState();
+    let stored = { version: 2, entries: triageState };
+    if (triageState === null) {
+      try { stored = JSON.parse(sessionStorage.getItem(TRIAGE_KEY) || "{}"); } catch (e) {}
+    }
+    const validStored = stored && typeof stored === "object" && !Array.isArray(stored);
+    const state = validStored && stored.version === 2 && stored.entries &&
+      typeof stored.entries === "object" && !Array.isArray(stored.entries) ? stored.entries : {};
+    const legacyState = validStored && typeof stored.version !== "number" ? stored : {};
     const now = Date.now();
+    const logOwners = new Map();
     incidents = [];
     REPORT.ranked_vendors.forEach(v => {
       (v.active_incidents || []).forEach(inc => {
         const camp = (REPORT.campaigns || []).find(c =>
-          (c.machines || []).includes(inc.machine_id) ||
+          inc.log_id != null && Array.isArray(c.log_ids) && c.log_ids.includes(inc.log_id) &&
           (c.affected_vendors || []).some(a => a.vendor_id === v.vendor_id));
         const adv = (REPORT.advisories || []).find(a => a.vendor_id === v.vendor_id);
         const id = inc.log_id;
-        if (!state[id]) state[id] = { status: "NEW", assignee: null, deadline: now + SLA_MIN * 60000, dispatched: false };
+        const key = JSON.stringify([v.vendor_id, id]);
+        if (!logOwners.has(id)) logOwners.set(id, new Set());
+        logOwners.get(id).add(v.vendor_id);
         incidents.push({
-          id, vendor: v.name, vendor_id: v.vendor_id, criticality: v.criticality, tier: v.tier,
+          id, key, vendor: v.name, vendor_id: v.vendor_id, criticality: v.criticality, tier: v.tier,
           stealer: inc.stealer_family, machine: inc.machine_id, infection_date: inc.infection_date,
           age: inc.age_days, cats: inc.high_categories, urls: inc.exposed_urls || [],
           campaign: camp ? camp.campaign_id : null, actor: camp ? camp.threat_actor : null,
@@ -951,12 +972,19 @@
     });
     // 위험 높은 순
     incidents.sort((a, b) => b.risk - a.risk);
-    saveTriageState(state);
+    const activeState = {};
+    incidents.forEach(i => {
+      const prior = state[i.key] || (logOwners.get(i.id).size === 1 &&
+        Object.hasOwn(legacyState, i.id) ? legacyState[i.id] : null);
+      activeState[i.key] = prior && Object.hasOwn(ST_KO, prior.status) && Number.isFinite(prior.deadline)
+        ? prior : { status: "NEW", assignee: null, deadline: now + SLA_MIN * 60000, dispatched: false };
+    });
+    saveTriageState(activeState);
   }
 
-  function incState(id) { return loadTriageState()[id]; }
-  function setIncState(id, patch) {
-    const s = loadTriageState(); s[id] = Object.assign(s[id] || {}, patch); saveTriageState(s);
+  function incState(key) { return triageState[key]; }
+  function setIncState(key, patch) {
+    triageState[key] = Object.assign(triageState[key] || {}, patch); saveTriageState(triageState);
   }
 
   const CAT_KO2 = { vpn: "VPN", sso: "SSO", admin_panel: "ERP/관리자", cloud_console: "클라우드콘솔",
@@ -970,13 +998,12 @@
   }
 
   function renderTriage() {
-    if (!incidents.length) buildIncidents();
-    const state = loadTriageState();
+    const state = triageState;
     // stats
     const cnt = { NEW: 0, INVESTIGATING: 0, CONTAINED: 0, ESCALATED: 0 };
     let breaches = 0;
     incidents.forEach(i => {
-      const st = state[i.id]; cnt[st.status]++;
+      const st = state[i.key]; cnt[st.status]++;
       if ((st.status === "NEW" || st.status === "INVESTIGATING") && Date.now() > st.deadline) breaches++;
     });
     $("#triage-stats").innerHTML =
@@ -990,7 +1017,7 @@
 
     const list = $("#triage-list"); list.innerHTML = "";
     incidents.forEach(i => {
-      const st = state[i.id];
+      const st = state[i.key];
       const done = st.status === "CONTAINED";
       const node = el("div", `inc sev-critical st-${st.status}`);
       const catTxt = i.cats.map(c => CAT_KO2[c] || c).join(", ");
@@ -1006,15 +1033,15 @@
           <div class="inc-desc">${esc(i.stealer)} 감염(${esc(i.machine)}, ${i.age}일 전) ·
             내부망 유출: <code>${esc(catTxt)}</code></div>
           <div class="inc-tags">${campLine}
-            <span class="assignee">담당: <b>${st.assignee || "미지정"}</b></span></div>
+            <span class="assignee">담당: <b>${esc(st.assignee || "미지정")}</b></span></div>
         </div>
         <div class="inc-side">
           <div class="sla">
             <div class="lbl">초동 대응 SLA</div>
-            <div class="clock" data-clock="${i.id}">--:--</div>
+            <div class="clock">--:--</div>
           </div>
           ${responseImpactHtml(i.response_impact)}
-          <div class="inc-actions" data-id="${i.id}">
+          <div class="inc-actions">
             <button class="act" data-a="ack" ${st.status !== "NEW" ? "disabled" : ""}>접수</button>
             <button class="act" data-a="assign">담당지정</button>
             <button class="act" data-a="dispatch" ${!i.advisory || st.dispatched ? "disabled" : ""}>${st.dispatched ? "발송됨✓" : "통보문 발송"}</button>
@@ -1022,6 +1049,8 @@
             <button class="act danger" data-a="escalate">에스컬레이션</button>
           </div>
         </div>`;
+      node.querySelector(".clock").dataset.clock = i.key;
+      node.querySelector(".inc-actions").dataset.id = i.id;
       node.querySelector(".inc-actions").addEventListener("click", (e) => {
         const b = e.target.closest("button"); if (!b) return;
         triageAction(i, b.dataset.a);
@@ -1032,20 +1061,20 @@
   }
 
   function triageAction(i, a) {
-    if (a === "ack") { setIncState(i.id, { status: "INVESTIGATING" }); toast(`${i.vendor} 인시던트 접수 → 조사중`); }
+    if (a === "ack") { setIncState(i.key, { status: "INVESTIGATING" }); toast(`${i.vendor} 인시던트 접수 → 조사중`); }
     else if (a === "assign") {
-      const cur = incState(i.id).assignee;
+      const cur = incState(i.key).assignee;
       const next = ANALYSTS[(ANALYSTS.indexOf(cur) + 1) % ANALYSTS.length];
-      setIncState(i.id, { assignee: next }); toast(`담당 배정: ${next}`);
+      setIncState(i.key, { assignee: next }); toast(`담당 배정: ${next}`);
     }
-    else if (a === "dispatch") { setIncState(i.id, { dispatched: true }); toast(`${i.vendor} 통보문 발송 완료`); }
-    else if (a === "contain") { setIncState(i.id, { status: "CONTAINED" }); toast(`${i.vendor} 조치완료 처리`); }
-    else if (a === "escalate") { setIncState(i.id, { status: "ESCALATED" }); toast(`${i.vendor} 상위기관 에스컬레이션`); }
+    else if (a === "dispatch") { setIncState(i.key, { dispatched: true }); toast(`${i.vendor} 통보문 발송 완료`); }
+    else if (a === "contain") { setIncState(i.key, { status: "CONTAINED" }); toast(`${i.vendor} 조치완료 처리`); }
+    else if (a === "escalate") { setIncState(i.key, { status: "ESCALATED" }); toast(`${i.vendor} 상위기관 에스컬레이션`); }
     renderTriage();
   }
 
   function updateSlaClocks() {
-    const state = loadTriageState();
+    const state = triageState;
     document.querySelectorAll("[data-clock]").forEach(elc => {
       const st = state[elc.dataset.clock]; if (!st) return;
       if (st.status === "CONTAINED") { elc.textContent = "완료 ✓"; elc.className = "clock done"; return; }
@@ -1063,28 +1092,33 @@
   function buildEntities() {
     entityIndex = {};
     const R = REPORT;
+    const affected = new Set();
     (R.campaigns || []).forEach(c => entityIndex["camp:" + c.campaign_id] =
       { type: "campaign", label: c.campaign_id, data: c });
     (R.campaigns || []).forEach(c => {
+      c.affected_vendors.forEach(v => affected.add(v.vendor_id));
       if (c.c2_host) entityIndex["c2:" + c.c2_host] = entityIndex["c2:" + c.c2_host] ||
         { type: "c2", label: c.c2_host, data: { c2: c.c2_host } };
       if (c.threat_actor) entityIndex["actor:" + c.threat_actor] = entityIndex["actor:" + c.threat_actor] ||
         { type: "actor", label: c.threat_actor, data: { actor: c.threat_actor } };
     });
-    R.ranked_vendors.filter(v => v.status.startsWith("CRITICAL")).forEach(v =>
+    R.ranked_vendors.filter(v => v.status.startsWith("CRITICAL") || affected.has(v.vendor_id)).forEach(v =>
       entityIndex["vendor:" + v.vendor_id] = { type: "vendor", label: v.name, data: v });
   }
   const ETYPE_COL = { campaign: "#F2A93B", c2: "#57C4D6", actor: "#FF5A54", vendor: "#6E8496" };
   const ETYPE_KO = { campaign: "캠페인", c2: "C2", actor: "행위자", vendor: "협력사" };
 
   function renderInvestigate() {
-    if (!Object.keys(entityIndex).length) buildEntities();
+    const list = $("#entity-list");
+    if (list.childElementCount) return;
     const keys = Object.keys(entityIndex);
     $("#entity-count").textContent = `${keys.length}개`;
-    const list = $("#entity-list"); list.innerHTML = "";
     keys.forEach(k => {
       const e = entityIndex[k];
-      const row = el("div", "ent"); row.dataset.k = k;
+      const row = el("button", "ent");
+      row.type = "button";
+      row.dataset.k = k;
+      row.setAttribute("aria-pressed", "false");
       row.innerHTML = `<span class="etype" style="background:${ETYPE_COL[e.type]}"></span>
         <span class="en">${esc(e.label)}</span><span class="em">${ETYPE_KO[e.type]}</span>`;
       row.addEventListener("click", () => selectEntity(k));
@@ -1125,18 +1159,36 @@
   }
 
   function selectEntity(k) {
-    document.querySelectorAll(".ent").forEach(r => r.classList.toggle("sel", r.dataset.k === k));
     const e = entityIndex[k]; if (!e) return;
+    document.querySelectorAll(".ent").forEach(r => {
+      const selected = r.dataset.k === k;
+      r.classList.toggle("sel", selected);
+      r.setAttribute("aria-pressed", String(selected));
+    });
     const b = $("#invest-detail"); b.innerHTML = "";
     $("#invest-hint").textContent = ETYPE_KO[e.type];
-    const pv = (key, label) => `<a class="pivot" data-k="${key}">${esc(label)}</a>`;
+    function addLinks(links) {
+      const group = el("div", "chips");
+      for (const [key, label] of links) {
+        const target = entityIndex[key];
+        const item = target ? el("button", "pivot") : el("span", "chip");
+        item.textContent = label;
+        if (target) {
+          item.type = "button";
+          item.dataset.k = key;
+          item.addEventListener("click", () => selectEntity(key));
+        }
+        group.appendChild(item);
+      }
+      b.appendChild(group);
+    }
 
     if (e.type === "vendor") {
       const v = e.data, bd = v.breakdown;
       b.appendChild(el("div", "dt-head",
         `<div><div class="dt-name">${esc(v.name)}</div>
-         <div class="dt-crit">${v.tier}차 · ${esc(v.criticality)} · 신뢰도 ${Math.round(v.confidence.score*100)}%</div></div>
-         <div class="dt-score"><div class="n" style="color:var(--critical)">${v.risk_score.toFixed(1)}</div><div class="l">RISK</div></div>`));
+         <div class="dt-crit">${v.tier}차 · ${esc(v.criticality)} · ${esc(v.status)} · 신뢰도 ${Math.round(v.confidence.score*100)}%</div></div>
+         <div class="dt-score"><div class="n" style="color:${v.status.startsWith("CRITICAL") ? "var(--critical)" : "var(--ink)"}">${v.risk_score.toFixed(1)}</div><div class="l">RISK</div></div>`));
       b.appendChild(el("div", "section-t", "설명가능성 — 점수는 왜 이렇게 나왔나"));
       const total = v.risk_score || 1;
       const rows = [
@@ -1152,10 +1204,13 @@
       ex.appendChild(el("div", "er",
         `<span class="ename">임무 영향 승수</span><span class="ebar"><i style="width:${Math.round((bd.mission_multiplier-1)/0.4*100)}%"></i></span><span class="eval">×${bd.mission_multiplier}</span>`));
       b.appendChild(ex);
-      const camp = (REPORT.campaigns || []).find(c => c.affected_vendors.some(a => a.vendor_id === v.vendor_id));
-      if (camp) {
-        b.appendChild(el("div", "section-t", "연결"));
-        b.appendChild(el("div", "chips", `${pv("camp:" + camp.campaign_id, camp.campaign_id)} &nbsp; ${pv("c2:" + camp.c2_host, camp.c2_host)}${camp.threat_actor ? " &nbsp; " + pv("actor:" + camp.threat_actor, camp.threat_actor) : ""}`));
+      const campaigns = (REPORT.campaigns || []).filter(c => c.affected_vendors.some(a => a.vendor_id === v.vendor_id));
+      if (campaigns.length) b.appendChild(el("div", "section-t", "연결된 캠페인"));
+      for (const camp of campaigns) {
+        const links = [["camp:" + camp.campaign_id, camp.campaign_id]];
+        if (camp.c2_host) links.push(["c2:" + camp.c2_host, camp.c2_host]);
+        if (camp.threat_actor) links.push(["actor:" + camp.threat_actor, camp.threat_actor]);
+        addLinks(links);
       }
     }
     else if (e.type === "campaign") {
@@ -1164,14 +1219,13 @@
         `<div><div class="dt-name">${esc(c.campaign_id)}</div>
          <div class="dt-crit">${esc(c.stealer_family)} · ${c.affected_count}개 협력사 · 신뢰도 ${c.confidence}</div></div>`));
       b.appendChild(el("div", "section-t", "평가"));
-      b.appendChild(el("p", null, esc(c.note)).cloneNode(true));
       const p = el("div"); p.style.cssText = "font-size:13px;color:var(--ink-dim);line-height:1.7"; p.textContent = c.note; b.appendChild(p);
       b.appendChild(el("div", "section-t", "연결 · 피벗"));
       const conns = [];
-      if (c.threat_actor) conns.push(pv("actor:" + c.threat_actor, "행위자 " + c.threat_actor));
-      if (c.c2_host) conns.push(pv("c2:" + c.c2_host, "C2 " + c.c2_host));
-      c.affected_vendors.forEach(a => conns.push(pv("vendor:" + a.vendor_id, a.name)));
-      b.appendChild(el("div", "chips", conns.join(" &nbsp; ")));
+      if (c.threat_actor) conns.push(["actor:" + c.threat_actor, "행위자 " + c.threat_actor]);
+      if (c.c2_host) conns.push(["c2:" + c.c2_host, "C2 " + c.c2_host]);
+      c.affected_vendors.forEach(a => conns.push(["vendor:" + a.vendor_id, a.name || a.vendor_id]));
+      addLinks(conns);
       b.appendChild(el("div", "section-t", "관측 기간"));
       b.appendChild(el("div", "chips", `<span class="chip">${esc(c.first_seen)} ~ ${esc(c.last_seen)} (${c.span_days}일)</span>`));
     }
@@ -1180,25 +1234,21 @@
       const camps = (REPORT.campaigns || []).filter(c => c.c2_host === host);
       b.appendChild(el("div", "dt-head", `<div><div class="dt-name mono">${esc(host)}</div><div class="dt-crit">Command &amp; Control 인프라</div></div>`));
       b.appendChild(el("div", "section-t", "이 인프라를 쓰는 캠페인"));
-      b.appendChild(el("div", "chips", camps.map(c => pv("camp:" + c.campaign_id, c.campaign_id)).join(" &nbsp; ")));
-      const vs = new Set(); camps.forEach(c => c.affected_vendors.forEach(a => vs.add(a.vendor_id)));
+      addLinks(camps.map(c => ["camp:" + c.campaign_id, c.campaign_id]));
+      const vendors = new Map();
+      camps.forEach(c => c.affected_vendors.forEach(a => vendors.set("vendor:" + a.vendor_id, a.name || a.vendor_id)));
       b.appendChild(el("div", "section-t", "이 C2로 감염된 협력사"));
-      b.appendChild(el("div", "chips", [...vs].map(id => {
-        const v = REPORT.ranked_vendors.find(x => x.vendor_id === id);
-        return pv("vendor:" + id, v ? v.name : id);
-      }).join(" &nbsp; ")));
+      addLinks(vendors);
     }
     else if (e.type === "actor") {
       const actor = e.data.actor;
       const camps = (REPORT.campaigns || []).filter(c => c.threat_actor === actor);
       b.appendChild(el("div", "dt-head", `<div><div class="dt-name">${esc(actor)}</div><div class="dt-crit">위협 행위자 (추정)</div></div>`));
       b.appendChild(el("div", "section-t", "운용 캠페인"));
-      b.appendChild(el("div", "chips", camps.map(c => pv("camp:" + c.campaign_id, c.campaign_id)).join(" &nbsp; ")));
+      addLinks(camps.map(c => ["camp:" + c.campaign_id, c.campaign_id]));
     }
-    // pivot wiring
-    b.querySelectorAll(".pivot").forEach(a =>
-      a.addEventListener("click", () => selectEntity(a.dataset.k)));
     retrigger(b);
+    b.focus();
   }
 
   // ==========================================================================
@@ -1521,6 +1571,7 @@ ${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
     initRankToolbar();
     applyRankFilter();
     renderCampaigns(R.campaigns || []);
+    buildEntities();
     renderGraph(R.graph || { nodes: [], edges: [] });
     renderMitre(R.mitre_summary || []);
     renderReplay(R.replay);
@@ -1553,7 +1604,7 @@ ${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
     initCommandPalette();
     buildIncidents();
     const openCnt = incidents.filter(i => {
-      const s = incState(i.id).status; return s === "NEW" || s === "INVESTIGATING";
+      const s = incState(i.key).status; return s === "NEW" || s === "INVESTIGATING";
     }).length;
     $("#nav-triage-badge").textContent = openCnt ? String(openCnt) : "";
 
