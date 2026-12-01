@@ -1131,7 +1131,7 @@
       ],
       "response_impact": {
         "pre_risk": 59.3,
-        "residual_risk": 12,
+        "residual_risk": 12.0,
         "risk_reduction": 47.3,
         "risk_reduction_pct": 80,
         "actions": [
@@ -1488,7 +1488,7 @@
       ],
       "response_impact": {
         "pre_risk": 43.9,
-        "residual_risk": 12,
+        "residual_risk": 12.0,
         "risk_reduction": 31.9,
         "risk_reduction_pct": 73,
         "actions": [
@@ -1757,9 +1757,9 @@
       ],
       "response_impact": {
         "pre_risk": 6.5,
-        "residual_risk": 12,
-        "risk_reduction": -5.5,
-        "risk_reduction_pct": -85,
+        "residual_risk": 6.5,
+        "risk_reduction": 0.0,
+        "risk_reduction_pct": 0,
         "actions": [
           {
             "action": "C2 차단 및 프록시/EDR 헌팅",
@@ -1987,9 +1987,9 @@
       ],
       "response_impact": {
         "pre_risk": 3.9,
-        "residual_risk": 12,
-        "risk_reduction": -8.1,
-        "risk_reduction_pct": -208,
+        "residual_risk": 3.9,
+        "risk_reduction": 0.0,
+        "risk_reduction_pct": 0,
         "actions": [
           {
             "action": "협력사/원청 동시 통보 및 전수 모니터링",
@@ -2239,9 +2239,9 @@
       ],
       "response_impact": {
         "pre_risk": 2.6,
-        "residual_risk": 12,
-        "risk_reduction": -9.4,
-        "risk_reduction_pct": -362,
+        "residual_risk": 2.6,
+        "risk_reduction": 0.0,
+        "risk_reduction_pct": 0,
         "actions": [
           {
             "action": "C2 차단 및 프록시/EDR 헌팅",
@@ -2466,9 +2466,9 @@
       ],
       "response_impact": {
         "pre_risk": 2.2,
-        "residual_risk": 12,
-        "risk_reduction": -9.8,
-        "risk_reduction_pct": -445,
+        "residual_risk": 2.2,
+        "risk_reduction": 0.0,
+        "risk_reduction_pct": 0,
         "actions": [
           {
             "action": "협력사/원청 동시 통보 및 전수 모니터링",
@@ -2695,9 +2695,9 @@
       ],
       "response_impact": {
         "pre_risk": 1.9,
-        "residual_risk": 12,
-        "risk_reduction": -10.1,
-        "risk_reduction_pct": -532,
+        "residual_risk": 1.9,
+        "risk_reduction": 0.0,
+        "risk_reduction_pct": 0,
         "actions": [
           {
             "action": "C2 차단 및 프록시/EDR 헌팅",
@@ -2896,9 +2896,9 @@
       ],
       "response_impact": {
         "pre_risk": 1.8,
-        "residual_risk": 12,
-        "risk_reduction": -10.2,
-        "risk_reduction_pct": -567,
+        "residual_risk": 1.8,
+        "risk_reduction": 0.0,
+        "risk_reduction_pct": 0,
         "actions": [
           {
             "action": "협력사/원청 동시 통보 및 전수 모니터링",
@@ -3118,9 +3118,9 @@
       ],
       "response_impact": {
         "pre_risk": 1.2,
-        "residual_risk": 12,
-        "risk_reduction": -10.8,
-        "risk_reduction_pct": -900,
+        "residual_risk": 1.2,
+        "risk_reduction": 0.0,
+        "risk_reduction_pct": 0,
         "actions": [
           {
             "action": "협력사/원청 동시 통보 및 전수 모니터링",
@@ -3340,9 +3340,9 @@
       ],
       "response_impact": {
         "pre_risk": 1.1,
-        "residual_risk": 12,
-        "risk_reduction": -10.9,
-        "risk_reduction_pct": -991,
+        "residual_risk": 1.1,
+        "risk_reduction": 0.0,
+        "risk_reduction_pct": 0,
         "actions": [
           {
             "action": "협력사/원청 동시 통보 및 전수 모니터링",
@@ -3449,9 +3449,9 @@
       ],
       "response_impact": {
         "pre_risk": 0.0,
-        "residual_risk": 12,
-        "risk_reduction": -12.0,
-        "risk_reduction_pct": 0,
+        "residual_risk": 0.0,
+        "risk_reduction": 0.0,
+        "risk_reduction_pct": null,
         "actions": [
           {
             "action": "MFA 강제 적용 및 30일 소급 로그인 감사",
