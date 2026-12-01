@@ -13,6 +13,8 @@
 
 from datetime import date, timedelta
 
+from correlation import detect_campaigns
+
 TODAY = date(2026, 7, 4)
 ACTIVE_WINDOW = 30
 HIGH = {"vpn", "sso", "admin_panel", "cloud_console", "code_repo"}
@@ -24,37 +26,20 @@ def _d(iso):
     return date(y, m, dd)
 
 
-def _primary_campaign(stealers, vendors):
-    """crown-jewel 을 포함하고 ≥2개 협력사를 가진 (family, c2) 그룹 = 주(主) 캠페인."""
-    vid_of = {v["name"]: v["vendor_id"] for v in vendors}
-    cj = vid_of.get(CROWN_JEWEL)
-    groups = {}
-    for log in stealers:
-        if log.get("vendor_id") and log.get("c2_host"):
-            groups.setdefault((log["stealer_family"], log["c2_host"]), set()).add(log["vendor_id"])
-    best = None
-    for key, vids in groups.items():
-        if cj in vids and len(vids) >= 2:
-            if best is None or len(vids) > len(groups[best]):
-                best = key
-    return best  # (family, c2) or None
-
-
-def build_replay(vendors, leaks, stealers, days=32):
+def build_replay(vendors, leaks, stealers, days=32, *, campaigns=None):
+    """기준일에 탐지된 캠페인 중 핵심 협력사를 포함한 최상위 묶음을 재생한다."""
     vname = {v["vendor_id"]: v["name"] for v in vendors}
-    vid_of = {v["name"]: v["vendor_id"] for v in vendors}
-    cj_id = vid_of.get(CROWN_JEWEL)
-    primary = _primary_campaign(stealers, vendors)
-    prim_logs = [l for l in stealers
-                 if primary and (l.get("stealer_family"), l.get("c2_host")) == primary
-                 and l.get("vendor_id")]
-    # crown-jewel 정점일은 반드시 '주 캠페인'에 속한 로그 기준으로만 판정한다.
-    # (다른 무관한 배경 스틸러 로그가 우연히 crown-jewel 도메인·HIGH 카테고리에
-    #  맞아 떨어지는 경우까지 "정점 침해"로 오인하지 않도록 근원을 한정한다.)
-    cj_prim_dates = sorted(_d(l["infection_date"]) for l in prim_logs if l.get("vendor_id") == cj_id)
+    cj_id = next((vid for vid, name in vname.items() if name == CROWN_JEWEL), None)
+    if campaigns is None:
+        campaigns = detect_campaigns(stealers, vendors, as_of=TODAY)
+    primary = next((c for c in campaigns if any(v["vendor_id"] == cj_id for v in c["affected_vendors"])), None)
+    member_ids = set(primary["log_ids"]) if primary else set()
+    prim_logs = [log for log in stealers if log.get("log_id") in member_ids]
+    ew_day = primary["detected_on"] if primary else None
+    hero_peak = min((log["infection_date"] for log in prim_logs if log["vendor_id"] == cj_id), default=None)
 
     start = TODAY - timedelta(days=days)
-    snaps, ew_day, hero_peak = [], None, None
+    snaps = []
 
     for i in range(days + 1):
         d = start + timedelta(days=i)
@@ -75,12 +60,6 @@ def build_replay(vendors, leaks, stealers, days=32):
         prim_vendors = {l["vendor_id"] for l in prim_logs if _d(l["infection_date"]) <= d}
         prim_count = len(prim_vendors)
         campaign_detected = prim_count >= 2
-        if campaign_detected and ew_day is None:
-            ew_day = d.isoformat()
-
-        # crown-jewel 정점 — 주 캠페인 로그 기준으로만 판정(배경 노이즈 제외)
-        if hero_peak is None and cj_prim_dates and cj_prim_dates[0] <= d:
-            hero_peak = d.isoformat()
 
         # 위험 지수(리플레이 시각화용): 활성 + 주캠페인 확산이 주도, 배경은 소량
         risk = len(active) * 45 + prim_count * 18 + len(S) * 0.8
@@ -97,13 +76,12 @@ def build_replay(vendors, leaks, stealers, days=32):
         events = []
         for log in S:
             if log["infection_date"] == d.isoformat() and log.get("vendor_id"):
-                is_prim = primary and (log.get("stealer_family"), log.get("c2_host")) == primary
                 cats = sorted({c["category"] for c in log.get("credentials", []) if c["category"] in HIGH})
                 events.append({
                     "kind": "stealer",
                     "label": f"{vname.get(log['vendor_id'], log['vendor_id'])} · {log['stealer_family']} 감염"
                              + (f" (HIGH: {', '.join(cats)})" if cats else ""),
-                    "campaign": bool(is_prim),
+                    "campaign": log.get("log_id") in member_ids,
                 })
         leak_today = sum(1 for x in L if x["first_seen"] == d.isoformat() and x.get("vendor_id"))
         if leak_today:
@@ -128,6 +106,6 @@ def build_replay(vendors, leaks, stealers, days=32):
         "hero_peak_day": hero_peak,
         "lead_days": lead,
         "window_days": days,
-        "primary_campaign": {"stealer_family": primary[0], "c2_host": primary[1]} if primary else None,
+        "primary_campaign": {k: primary[k] for k in ("campaign_id", "stealer_family", "c2_host")} if primary else None,
         "crown_jewel": CROWN_JEWEL,
     }

@@ -320,11 +320,11 @@ def run(source="mock", write=True, **kw):
     advisories = [build_advisory(r) for r in ranked
                   if r["counts"]["active_incidents"] > 0]
 
-    campaigns = correlation.detect_campaigns(stealers, vendors)
+    campaigns = correlation.detect_campaigns(stealers, vendors, as_of=replay.TODAY)
     graph = correlation.build_graph(vendors, ranked, campaigns)
     global_iocs = ioc.extract(stealers)
     mitre_summary = mitre.summarize(ranked)
-    replay_data = replay.build_replay(vendors, leaks, stealers)
+    replay_data = replay.build_replay(vendors, leaks, stealers, campaigns=campaigns)
     siem_data = siem.build_siem(vendors, leaks, stealers, campaigns)
     for row in ranked:
         row["evidence_ledger"] = _build_evidence_ledger(row)
@@ -344,6 +344,11 @@ def run(source="mock", write=True, **kw):
     matched_exposed = sum(r["counts"]["leaked_records"] for r in ranked)
     total_observed = len(leaks)
     lead = replay_data.get("lead_days")
+    timing_summary = (
+        f"{replay_data['early_warning_day']} 캠페인 탐지 요건 충족 · "
+        f"{replay_data['hero_peak_day']} {replay.CROWN_JEWEL} 침해 관측"
+        if lead is not None else "핵심 협력사 침해와 캠페인 탐지 시점을 비교할 자료 없음"
+    )
 
     report = {
         "meta": {
@@ -351,7 +356,7 @@ def run(source="mock", write=True, **kw):
             "problem": "D4D T2 #12",
             "generated_today": "2026-07-04",
             "source": source,
-            "demo_claim": "태성회로 침해 8일 전, 동일 RedLine+C2 공급망 캠페인 조기 탐지",
+            "demo_claim": timing_summary,
             "data_scope": "합성/가공 데이터 기반 오프라인 재현 데모",
             "demo_flow": ["개요", "SIEM", "인시던트 대응", "조사", "보고서·탐지룰"],
             "decision_rule": "최근 30일 스틸러 감염 + HIGH 크리덴셜(VPN/SSO/Admin/Cloud/Repo) + 다중 협력사 동일 C2/스틸러 상관",

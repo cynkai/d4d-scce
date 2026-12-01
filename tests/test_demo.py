@@ -95,6 +95,16 @@ def test_demo_kpis(report):
     assert report["ranked_vendors"][0]["name"] == "태성회로"
 
 
+def test_campaign_warning_agrees_across_the_report(report):
+    replay = report["replay"]
+    cid = replay["primary_campaign"]["campaign_id"]
+    campaign = next(c for c in report["campaigns"] if c["campaign_id"] == cid)
+    warning, = [e for e in report["siem"]["events"] if e["rule"] == "EARLY-WARNING" and cid in e["message"]]
+    assert campaign["detected_on"] == warning["ts"][:10] == replay["early_warning_day"] == "2026-06-25"
+    assert replay["hero_peak_day"] == "2026-07-03"
+    assert report["evaluation"]["lead_time"]["primary_lead_days"] == replay["lead_days"] == 8
+
+
 def test_demo_evaluation_is_reported_honestly(report):
     camp = report["evaluation"]["campaign_detection"]
     assert (camp["ground_truth"], camp["detected"], camp["true_positive"]) == (1, 2, 1)

@@ -21,6 +21,7 @@ import random
 import statistics
 import sys
 from datetime import date, timedelta
+from typing import Sequence, TypedDict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -89,15 +90,36 @@ def build_world(seed, n_background):
     return vendors, raw, truth
 
 
-def lead_days(campaign_logs):
-    """두 번째 협력사가 감염된 날(탐지 요건 충족)부터 마지막 협력사 감염일까지의 여유."""
-    first_by_vendor = {}
+class CampaignLog(TypedDict):
+    """Truth log fields used for retrospective episode attribution."""
+
+    log_id: str
+    vendor_id: str | None
+    infection_date: str
+
+
+def lead_days(campaign_logs: Sequence[CampaignLog], matched_log_ids: Sequence[str]) -> int | None:
+    """Final truth's last vendor-first date minus the episode's second truth-vendor date.
+
+    Only use a final detector-emitted, truth-matched episode. Its chronological
+    prefixes retain the gap/span limits, so two truth vendors imply a real
+    detector-positive prefix. This attribution gate excludes background-only
+    alerts; it is not an as-of Jaccard match or a feed-arrival measurement.
+    """
+    first_by_vendor: dict[str, str] = {}
+    first_in_episode: dict[str, str] = {}
+    matched_ids = set(matched_log_ids)
     for log in sorted(campaign_logs, key=lambda l: l["infection_date"]):
-        first_by_vendor.setdefault(log["vendor_id"], log["infection_date"])
-    days = sorted(first_by_vendor.values())
-    if len(days) < 2:
+        vendor_id = log["vendor_id"]
+        if not vendor_id:
+            continue
+        first_by_vendor.setdefault(vendor_id, log["infection_date"])
+        if log["log_id"] in matched_ids:
+            first_in_episode.setdefault(vendor_id, log["infection_date"])
+    if len(first_in_episode) < 2:
         return None
-    return (date.fromisoformat(days[-1]) - date.fromisoformat(days[1])).days
+    alert_day = sorted(first_in_episode.values())[1]
+    return (date.fromisoformat(max(first_by_vendor.values())) - date.fromisoformat(alert_day)).days
 
 
 def run(worlds, n_background, split_by_time=True):
@@ -116,11 +138,14 @@ def run(worlds, n_background, split_by_time=True):
         per_world.append(m)
         tp["det"] += m["detected"]; tp["truth"] += m["ground_truth"]; tp["tp"] += m["true_positive"]
         by_id = {l["log_id"]: l for l in raw}
-        for t in truth:
-            if any(x["truth"] == t["campaign_id"] for x in m["matches"]):
-                ld = lead_days([by_id[i] for i in t["log_ids"]])
-                if ld is not None:
-                    leads.append(ld)
+        truth_by_id = {t["campaign_id"]: t for t in truth}
+        detected_by_id = {d["campaign_id"]: d for d in detected}
+        for match in m["matches"]:
+            t = truth_by_id[match["truth"]]
+            episode = detected_by_id[match["detected"]]
+            ld = lead_days([by_id[i] for i in t["log_ids"]], episode["log_ids"])
+            if ld is not None:
+                leads.append(ld)
     precs = [m["precision"] for m in per_world if m["precision"] is not None]
     recs = [m["recall"] for m in per_world if m["recall"] is not None]
     q = lambda xs, p: sorted(xs)[min(int(p * len(xs)), len(xs) - 1)] if xs else None  # noqa: E731
@@ -132,6 +157,8 @@ def run(worlds, n_background, split_by_time=True):
         "precision_mean": round(statistics.mean(precs), 3), "precision_p10": q(precs, 0.10),
         "recall_mean": round(statistics.mean(recs), 3), "recall_p10": q(recs, 0.10),
         "worlds_perfect": sum(1 for m in per_world if m["precision"] == 1 and m["recall"] == 1),
+        "lead_days_metric": "matched_episode_two_truth_vendors_v1",
+        "lead_days_samples": len(leads),
         "lead_days_median": statistics.median(leads) if leads else None,
         "lead_days_p10": q(leads, 0.10), "lead_days_p90": q(leads, 0.90),
         "lead_days_zero_share": round(sum(1 for x in leads if x == 0) / len(leads), 3) if leads else None,
@@ -144,6 +171,10 @@ def run(worlds, n_background, split_by_time=True):
 
 def pct(x):
     return "—" if x is None else f"{x * 100:.0f}%"
+
+
+def format_days(value: float | None) -> str:
+    return "—" if value is None else f"{value:g}일"
 
 
 def render(results, worlds):
@@ -191,19 +222,27 @@ def render(results, worlds):
         "",
         "## 조기경보 리드타임 (맞힌 캠페인, 현재 탐지기)",
         "",
-        "두 번째 협력사가 감염된 날(탐지 요건 충족)부터 마지막 협력사 감염일까지의 일수.",
+        "탐지 결과와 합성 정답을 대조한 뒤, 일치한 묶음 안에서 정답에 속한 서로 다른 협력사 두 곳이",
+        "처음 관측된 날을 찾는다. 그날부터 정답 캠페인의 마지막 협력사가 처음 감염된 날까지가 리드타임이다.",
+        "기준일이 마지막 감염보다 늦으면 음수로 집계한다. 묶음에 정답 협력사가 두 곳 미만이면 표본에서 제외한다.",
+        "표에는 계산 가능한 표본 수와 정답에 일치한 전체 캠페인 수를 함께 적었다.",
         "",
-        "| 배경 잡음 | 중앙값 | 10% | 90% | 0일 비율 |",
-        "|---|---|---|---|---|",
+        "이 평가는 감염 당일 관측을 가정하고 최종 정답으로 경보를 소급해 연결한다. 실제 수집·통보 지연은 측정하지 않는다.",
+        "JSON의 `lead_days_metric` 필드로 종전의 전체 정답 감염일 기준 집계와 구분할 수 있다.",
+        "",
+        "| 배경 잡음 | 표본/맞힌 캠페인 | 중앙값 | 10% | 90% | 0일 비율 |",
+        "|---|---|---|---|---|---|",
     ]
     for noise in NOISE:
         r = cur[noise]
-        lines.append(f"| {noise} | {r['lead_days_median']}일 | {r['lead_days_p10']}일 | {r['lead_days_p90']}일 | "
+        lines.append(f"| {noise} | {r['lead_days_samples']}/{r['true_positive']} | "
+                     f"{format_days(r['lead_days_median'])} | {format_days(r['lead_days_p10'])} | "
+                     f"{format_days(r['lead_days_p90'])} | "
                      f"{pct(r['lead_days_zero_share'])} |")
     lines += [
         "",
-        "데모 시나리오의 '8일 전 조기경보'는 협력사 3곳이 11일에 걸쳐 감염된 좋은 경우다. 무작위 캠페인의",
-        "중앙값은 이틀이고, 협력사 2곳짜리 캠페인은 탐지 시점이 곧 마지막 감염이라 여유가 0일이다.",
+        "예를 들어 정답 감염일이 6월 1·20·25일이면 현재 탐지기는 1일 로그를 분리하고 25일에 처음",
+        "20·25일 묶음을 탐지한다. 마지막 감염도 25일이므로 리드타임은 0일이다.",
         "",
         "## 한계",
         "",

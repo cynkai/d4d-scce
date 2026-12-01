@@ -24,7 +24,7 @@ def _ts(rng, iso):
 def build_siem(vendors, leaks, stealers, campaigns, seed=42):
     rng = random.Random(seed)
     vname = {v["vendor_id"]: v["name"] for v in vendors}
-    camp_c2 = {c["c2_host"]: c for c in campaigns if c.get("c2_host")}
+    campaign_dates = {lid: c["detected_on"] for c in campaigns for lid in c["log_ids"]}
     events = []
 
     def ev(ts, sev, source, vendor_id, rule, msg, mitre=None):
@@ -49,9 +49,11 @@ def build_siem(vendors, leaks, stealers, campaigns, seed=42):
                f"{s['stealer_family']} 감염 탐지 · {s['machine_id']}", ["T1555"])
         # C2 비콘
         if s.get("c2_host"):
-            sev = "critical" if s["c2_host"] in camp_c2 else "medium"
+            lid = s.get("log_id")
+            campaign_beacon = lid in campaign_dates and s["infection_date"] >= campaign_dates[lid]
+            sev = "critical" if campaign_beacon else "medium"
             ev(_ts(rng, s["infection_date"]), sev, "c2", vid,
-               "C2-BEACON" if s["c2_host"] not in camp_c2 else "CAMPAIGN-C2",
+               "CAMPAIGN-C2" if campaign_beacon else "C2-BEACON",
                f"C2 비콘 관측 · {s['c2_host']}" + (f" · {s['stealer_family']}" if s.get("stealer_family") else ""))
 
     # 유출 자격증명 이벤트 (협력사 대상 표본)
@@ -63,11 +65,13 @@ def build_siem(vendors, leaks, stealers, campaigns, seed=42):
 
     # 캠페인 상관 탐지 (룰 발화)
     for c in campaigns:
-        ev(_ts(rng, c["last_seen"]), "critical", "correlation", None, "CAMPAIGN-CORRELATION",
-           f"조율 캠페인 탐지 · {c['campaign_id']} · {c['affected_count']}개 협력사 · "
+        # 일 단위 근거가 모두 관측된 뒤 발화하며, 같은 시각에는 상관 탐지가 먼저다.
+        detected_ts = f"{c['detected_on']} 23:59:59"
+        ev(detected_ts, "critical", "correlation", None, "CAMPAIGN-CORRELATION",
+           f"조율 캠페인 탐지 · {c['campaign_id']} · "
            f"동일 C2({c['c2_host']})/스틸러({c['stealer_family']})", ["T1195.002"])
         # 조기경보
-        ev(f"{c['last_seen']} 09:00:00", "critical", "early_warning", None, "EARLY-WARNING",
+        ev(detected_ts, "critical", "early_warning", None, "EARLY-WARNING",
            f"조기경보 발령 · {c['campaign_id']} 공급망 표적 정황")
 
     # 시간순 정렬(오래된→최신)
