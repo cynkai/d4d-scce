@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SCCE · 방산 공급망 조기경보 보안관제 콘솔</title>
-<link rel="stylesheet" href="styles.css?v=18">
+<link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
 
@@ -242,7 +242,11 @@
       <div class="report-grid">
         <div class="panel"><div class="body" id="brief-body"></div></div>
         <div class="panel">
-          <div class="head"><h2>내보내기 미리보기</h2><button class="btn2" id="export-copy" style="margin-left:auto">복사</button></div>
+          <div class="head">
+            <h2>내보내기 미리보기</h2>
+            <button class="btn2" id="export-copy" style="margin-left:auto" disabled>복사</button>
+            <a class="btn2" id="stix-download" download hidden>JSON 다운로드</a>
+          </div>
           <pre class="export-pre" id="export-pre">상단에서 Sigma 룰 / 차단 리스트 / STIX(JSON)를 선택하세요.</pre>
         </div>
       </div>
@@ -264,6 +268,6 @@
 </div>
 
 <script src="report_data.js?v=19"></script>
-<script src="app.js?v=23"></script>
+<script src="app.js?v=24"></script>
 </body>
 </html>
