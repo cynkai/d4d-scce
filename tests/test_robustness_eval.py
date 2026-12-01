@@ -8,23 +8,30 @@ import pytest
 import robustness_eval as benchmark
 from correlation import detect_campaigns
 from evaluation import match_campaigns
+from matcher import attribute_stealers, build_domain_index
 
 
 class ObservedLog(benchmark.CampaignLog):
     machine_id: str
     c2_host: str
     stealer_family: str
+    credentials: list[dict[str, str]]
+
+
+def inventory(*numbers: int) -> list[dict]:
+    return [{"vendor_id": f"V{i}", "name": f"vendor{i}", "domains": [f"v{i}.example"]} for i in numbers]
 
 
 def log(lid: str, vendor: str, day: str) -> ObservedLog:
     return {"log_id": lid, "machine_id": lid, "vendor_id": vendor,
-            "infection_date": day, "c2_host": "192.0.2.1", "stealer_family": "RedLine"}
+            "infection_date": day, "c2_host": "192.0.2.1", "stealer_family": "RedLine",
+            "credentials": [{"url": f"https://{vendor.lower()}.example/"}]}
 
 
 def test_lead_time_starts_in_matched_episode_when_earliest_vendor_is_isolated(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    vendors = [{"vendor_id": f"V{i}", "name": f"vendor{i}"} for i in range(3)]
+    vendors = inventory(0, 1, 2)
     logs = [log(str(i), f"V{i}", f"2026-06-{day}") for i, day in enumerate(["01", "20", "25"])]
     truth = [{"campaign_id": "T1", "log_ids": [entry["log_id"] for entry in logs]}]
     monkeypatch.setattr(benchmark, "build_world", lambda seed, noise: (vendors, logs, truth))
@@ -42,7 +49,7 @@ def test_lead_time_starts_in_matched_episode_when_earliest_vendor_is_isolated(
 
 
 def test_background_alert_waits_for_two_truth_vendors() -> None:
-    vendors = [{"vendor_id": f"V{i}", "name": f"vendor{i}"} for i in range(1, 4)]
+    vendors = inventory(1, 2, 3)
     background = [log("x", "V1", "2026-06-01"), log("y", "V2", "2026-06-02")]
     truth = [log("a", "V1", "2026-06-05"), log("b", "V2", "2026-06-10"),
              log("c", "V3", "2026-06-15")]
@@ -70,7 +77,7 @@ def test_vendor_first_dates_handle_duplicates_and_late_episodes(
 def test_matched_campaign_with_one_truth_vendor_is_excluded_from_timing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    vendors = [{"vendor_id": f"V{i}", "name": f"vendor{i}"} for i in (1, 2)]
+    vendors = inventory(1, 2)
     logs = [log("a", "V1", "2026-06-01"), log("a2", "V1", "2026-06-02"),
             log("x", "V2", "2026-06-03")]
     truth = [{"campaign_id": "T1", "log_ids": ["a", "a2"]}]
@@ -89,6 +96,21 @@ def test_matched_campaign_with_one_truth_vendor_is_excluded_from_timing(
     assert "| low | 0/1 | — | — | — | — |" in report
 
 
+def test_detection_requires_host_evidence_but_lead_uses_all_truth_vendors(monkeypatch: pytest.MonkeyPatch) -> None:
+    vendors = inventory(1, 2, 3)
+    logs = [log("a", "V1", "2026-06-01"), log("b", "V2", "2026-06-02"),
+            log("c", "V3", "2026-06-08"), log("x", "V1", "2026-04-01"), log("y", "V2", "2026-04-02")]
+    for entry in logs[2:]:
+        entry["credentials"] = [{"url": "https://external.example/"}]
+    truth = [{"campaign_id": "T1", "log_ids": ["a", "b", "c"]}]
+    monkeypatch.setattr(benchmark, "build_world", lambda seed, noise: (vendors, logs, truth))
+
+    result = benchmark.run(1, 0)
+
+    assert result["detected"] == result["true_positive"] == 1
+    assert result["lead_days_median"] == 6
+
+
 @pytest.mark.parametrize("split_by_time", [True, False])
 @pytest.mark.parametrize("background", [40, 120])
 def test_episode_timing_agrees_with_actual_as_of_detection(
@@ -96,13 +118,14 @@ def test_episode_timing_agrees_with_actual_as_of_detection(
 ) -> None:
     for seed in range(1, 11):
         vendors, raw, truths = benchmark.build_world(seed, background)
-        final = detect_campaigns(raw, vendors, split_by_time=split_by_time)
+        observed = attribute_stealers(raw, build_domain_index(vendors))
+        final = detect_campaigns(observed, vendors, split_by_time=split_by_time)
         matches = match_campaigns(final, truths)["matches"]
         by_id = {entry["log_id"]: entry for entry in raw}
         days = sorted({entry["infection_date"] for entry in raw})
 
         # Use the detector itself as an oracle for which days qualify.
-        replay = [(day, detect_campaigns([entry for entry in raw if entry["infection_date"] <= day],
+        replay = [(day, detect_campaigns([entry for entry in observed if entry["infection_date"] <= day],
                                         vendors, split_by_time=split_by_time)) for day in days]
 
         for matched in matches:
@@ -130,7 +153,7 @@ def test_episode_timing_agrees_with_actual_as_of_detection(
 def test_world_means_preserve_undefined_metrics_and_true_zeros(
     monkeypatch: pytest.MonkeyPatch, has_detection: bool, has_truth: bool,
 ) -> None:
-    vendors = [{"vendor_id": f"V{i}", "name": f"vendor{i}"} for i in (1, 2)]
+    vendors = inventory(1, 2)
     logs = [log("a", "V1", "2026-06-01"), log("b", "V2", "2026-06-02")] if has_detection else []
     truth = []
     if has_truth:
@@ -148,7 +171,7 @@ def test_world_means_preserve_undefined_metrics_and_true_zeros(
 
 
 def test_world_means_count_only_computable_worlds(monkeypatch: pytest.MonkeyPatch) -> None:
-    vendors = [{"vendor_id": f"V{i}", "name": f"vendor{i}"} for i in (1, 2)]
+    vendors = inventory(1, 2)
     logs = [log("a", "V1", "2026-06-01"), log("b", "V2", "2026-06-02")]
     truth = [{"campaign_id": "T1", "log_ids": ["a", "b"]}]
     isolated = [log("a", "V1", "2026-04-01"), log("b", "V2", "2026-05-01")]

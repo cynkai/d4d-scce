@@ -3763,7 +3763,7 @@
       "note": "3개 협력사가 동일 C2(cdn-update-sync.example)·동일 스틸러(RedLine)로 11일 내 동시 감염 — 조율된 공급망 표적 정황."
     },
     {
-      "campaign_id": "CAMP-REDLINE-250803-D6B7",
+      "campaign_id": "CAMP-REDLINE-250814-D6B7",
       "stealer_family": "RedLine",
       "c2_host": "192.0.2.8",
       "threat_actor": null,
@@ -3775,29 +3775,23 @@
         {
           "vendor_id": "V009",
           "name": "명성정밀"
-        },
-        {
-          "vendor_id": "V011",
-          "name": "청우기전"
         }
       ],
-      "affected_count": 3,
+      "affected_count": 2,
       "machines": [
-        "WIN-8279795",
         "WIN-2739191",
         "WIN-5080351"
       ],
       "log_ids": [
-        "S00036",
         "S00002",
         "S00035"
       ],
-      "first_seen": "2025-08-03",
-      "detected_on": "2025-08-14",
+      "first_seen": "2025-08-14",
+      "detected_on": "2025-08-21",
       "last_seen": "2025-08-21",
-      "span_days": 18,
-      "confidence": 0.86,
-      "note": "3개 협력사가 동일 C2(192.0.2.8)·동일 스틸러(RedLine)로 18일 내 동시 감염 — 조율된 공급망 표적 정황."
+      "span_days": 7,
+      "confidence": 0.89,
+      "note": "2개 협력사가 동일 C2(192.0.2.8)·동일 스틸러(RedLine)로 7일 내 동시 감염 — 조율된 공급망 표적 정황."
     }
   ],
   "forecast": {
@@ -4651,10 +4645,10 @@
         "status": "CRITICAL — 즉시 조치"
       },
       {
-        "id": "CAMP-REDLINE-250803-D6B7",
+        "id": "CAMP-REDLINE-250814-D6B7",
         "type": "campaign",
-        "label": "CAMP-REDLINE-250803-D6B7",
-        "confidence": 0.86
+        "label": "CAMP-REDLINE-250814-D6B7",
+        "confidence": 0.89
       },
       {
         "id": "c2:192.0.2.8",
@@ -4666,13 +4660,6 @@
         "type": "vendor",
         "label": "명성정밀",
         "risk": 1.9,
-        "status": "LOW"
-      },
-      {
-        "id": "V011",
-        "type": "vendor",
-        "label": "청우기전",
-        "risk": 2.6,
         "status": "LOW"
       }
     ],
@@ -4703,23 +4690,18 @@
         "rel": "hits"
       },
       {
-        "source": "CAMP-REDLINE-250803-D6B7",
+        "source": "CAMP-REDLINE-250814-D6B7",
         "target": "c2:192.0.2.8",
         "rel": "uses"
       },
       {
-        "source": "CAMP-REDLINE-250803-D6B7",
+        "source": "CAMP-REDLINE-250814-D6B7",
         "target": "V006",
         "rel": "hits"
       },
       {
-        "source": "CAMP-REDLINE-250803-D6B7",
+        "source": "CAMP-REDLINE-250814-D6B7",
         "target": "V009",
-        "rel": "hits"
-      },
-      {
-        "source": "CAMP-REDLINE-250803-D6B7",
-        "target": "V011",
         "rel": "hits"
       }
     ]
@@ -5704,25 +5686,12 @@
         "ts": "2025-08-03 09:15:03",
         "severity": "medium",
         "source": "c2",
-        "vendor": "청우기전",
-        "vendor_id": "V011",
+        "vendor": null,
+        "vendor_id": null,
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 192.0.2.8 · RedLine",
         "mitre": [],
         "id": "E00036"
-      },
-      {
-        "ts": "2025-08-03 11:56:53",
-        "severity": "high",
-        "source": "stealer",
-        "vendor": "청우기전",
-        "vendor_id": "V011",
-        "rule": "STEALER-INFECTION",
-        "message": "RedLine 감염 탐지 · WIN-8279795",
-        "mitre": [
-          "T1555"
-        ],
-        "id": "E00037"
       },
       {
         "ts": "2025-08-14 17:12:45",
@@ -5736,42 +5705,18 @@
           "T1555",
           "T1078"
         ],
-        "id": "E00038"
+        "id": "E00037"
       },
       {
         "ts": "2025-08-14 20:44:34",
-        "severity": "critical",
+        "severity": "medium",
         "source": "c2",
         "vendor": "명성정밀",
         "vendor_id": "V009",
-        "rule": "CAMPAIGN-C2",
+        "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 192.0.2.8 · RedLine",
         "mitre": [],
-        "id": "E00039"
-      },
-      {
-        "ts": "2025-08-14 23:59:59",
-        "severity": "critical",
-        "source": "correlation",
-        "vendor": null,
-        "vendor_id": null,
-        "rule": "CAMPAIGN-CORRELATION",
-        "message": "조율 캠페인 탐지 · CAMP-REDLINE-250803-D6B7 · 동일 C2(192.0.2.8)/스틸러(RedLine)",
-        "mitre": [
-          "T1195.002"
-        ],
-        "id": "E00040"
-      },
-      {
-        "ts": "2025-08-14 23:59:59",
-        "severity": "critical",
-        "source": "early_warning",
-        "vendor": null,
-        "vendor_id": null,
-        "rule": "EARLY-WARNING",
-        "message": "조기경보 발령 · CAMP-REDLINE-250803-D6B7 공급망 표적 정황",
-        "mitre": [],
-        "id": "E00041"
+        "id": "E00038"
       },
       {
         "ts": "2025-08-16 12:57:03",
@@ -5782,7 +5727,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · daeyang-guidance.example · 출처 breach:vendorportal-2024",
         "mitre": [],
-        "id": "E00042"
+        "id": "E00039"
       },
       {
         "ts": "2025-08-21 00:07:59",
@@ -5793,7 +5738,7 @@
         "rule": "CAMPAIGN-C2",
         "message": "C2 비콘 관측 · 192.0.2.8 · RedLine",
         "mitre": [],
-        "id": "E00043"
+        "id": "E00040"
       },
       {
         "ts": "2025-08-21 19:20:31",
@@ -5806,7 +5751,31 @@
         "mitre": [
           "T1555"
         ],
-        "id": "E00044"
+        "id": "E00041"
+      },
+      {
+        "ts": "2025-08-21 23:59:59",
+        "severity": "critical",
+        "source": "correlation",
+        "vendor": null,
+        "vendor_id": null,
+        "rule": "CAMPAIGN-CORRELATION",
+        "message": "조율 캠페인 탐지 · CAMP-REDLINE-250814-D6B7 · 동일 C2(192.0.2.8)/스틸러(RedLine)",
+        "mitre": [
+          "T1195.002"
+        ],
+        "id": "E00042"
+      },
+      {
+        "ts": "2025-08-21 23:59:59",
+        "severity": "critical",
+        "source": "early_warning",
+        "vendor": null,
+        "vendor_id": null,
+        "rule": "EARLY-WARNING",
+        "message": "조기경보 발령 · CAMP-REDLINE-250814-D6B7 공급망 표적 정황",
+        "mitre": [],
+        "id": "E00043"
       },
       {
         "ts": "2025-08-25 06:58:36",
@@ -5817,7 +5786,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · Vidar",
         "mitre": [],
-        "id": "E00045"
+        "id": "E00044"
       },
       {
         "ts": "2025-08-29 06:48:21",
@@ -5828,7 +5797,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 192.0.2.8 · StealC",
         "mitre": [],
-        "id": "E00046"
+        "id": "E00045"
       },
       {
         "ts": "2025-08-31 00:46:56",
@@ -5839,7 +5808,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 192.0.2.8 · Raccoon",
         "mitre": [],
-        "id": "E00047"
+        "id": "E00046"
       },
       {
         "ts": "2025-08-31 13:13:59",
@@ -5850,7 +5819,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · Raccoon",
         "mitre": [],
-        "id": "E00048"
+        "id": "E00047"
       },
       {
         "ts": "2025-08-31 16:55:38",
@@ -5864,7 +5833,7 @@
           "T1555",
           "T1078"
         ],
-        "id": "E00049"
+        "id": "E00048"
       },
       {
         "ts": "2025-09-01 07:43:20",
@@ -5875,31 +5844,18 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · RedLine",
         "mitre": [],
-        "id": "E00050"
+        "id": "E00049"
       },
       {
         "ts": "2025-09-03 09:05:54",
         "severity": "medium",
         "source": "c2",
-        "vendor": "청우기전",
-        "vendor_id": "V011",
+        "vendor": null,
+        "vendor_id": null,
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 192.0.2.8 · Lumma",
         "mitre": [],
-        "id": "E00051"
-      },
-      {
-        "ts": "2025-09-03 21:14:49",
-        "severity": "high",
-        "source": "stealer",
-        "vendor": "청우기전",
-        "vendor_id": "V011",
-        "rule": "STEALER-INFECTION",
-        "message": "Lumma 감염 탐지 · WIN-7989166",
-        "mitre": [
-          "T1555"
-        ],
-        "id": "E00052"
+        "id": "E00050"
       },
       {
         "ts": "2025-09-08 20:19:29",
@@ -5910,7 +5866,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · samik-precision.example · 출처 darkweb_forum:breachforums-repost",
         "mitre": [],
-        "id": "E00053"
+        "id": "E00051"
       },
       {
         "ts": "2025-09-24 19:56:55",
@@ -5921,7 +5877,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 203.0.113.11 · StealC",
         "mitre": [],
-        "id": "E00054"
+        "id": "E00052"
       },
       {
         "ts": "2025-10-08 05:32:58",
@@ -5932,7 +5888,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · StealC",
         "mitre": [],
-        "id": "E00055"
+        "id": "E00053"
       },
       {
         "ts": "2025-10-08 23:16:32",
@@ -5946,31 +5902,18 @@
           "T1555",
           "T1078"
         ],
-        "id": "E00056"
+        "id": "E00054"
       },
       {
         "ts": "2025-10-10 12:24:38",
         "severity": "medium",
         "source": "c2",
-        "vendor": "세종전술통신",
-        "vendor_id": "V003",
+        "vendor": null,
+        "vendor_id": null,
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · Vidar",
         "mitre": [],
-        "id": "E00057"
-      },
-      {
-        "ts": "2025-10-10 13:38:04",
-        "severity": "high",
-        "source": "stealer",
-        "vendor": "세종전술통신",
-        "vendor_id": "V003",
-        "rule": "STEALER-INFECTION",
-        "message": "Vidar 감염 탐지 · WIN-9610869",
-        "mitre": [
-          "T1555"
-        ],
-        "id": "E00058"
+        "id": "E00055"
       },
       {
         "ts": "2025-10-11 22:04:02",
@@ -5981,7 +5924,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 203.0.113.11 · RedLine",
         "mitre": [],
-        "id": "E00059"
+        "id": "E00056"
       },
       {
         "ts": "2025-10-13 14:24:17",
@@ -5992,7 +5935,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 203.0.113.11 · Raccoon",
         "mitre": [],
-        "id": "E00060"
+        "id": "E00057"
       },
       {
         "ts": "2025-10-13 23:15:10",
@@ -6006,7 +5949,7 @@
           "T1555",
           "T1078"
         ],
-        "id": "E00061"
+        "id": "E00058"
       },
       {
         "ts": "2025-11-04 19:02:39",
@@ -6017,7 +5960,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · chungwoo-elec.example · 출처 combolist:antipublic-2026",
         "mitre": [],
-        "id": "E00062"
+        "id": "E00059"
       },
       {
         "ts": "2025-11-07 02:00:29",
@@ -6028,7 +5971,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · nuri-aeromech.example · 출처 combolist:cloud-2025-mix",
         "mitre": [],
-        "id": "E00063"
+        "id": "E00060"
       },
       {
         "ts": "2025-11-13 12:23:14",
@@ -6039,7 +5982,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 192.0.2.8 · Vidar",
         "mitre": [],
-        "id": "E00064"
+        "id": "E00061"
       },
       {
         "ts": "2025-11-13 13:57:37",
@@ -6053,7 +5996,7 @@
           "T1555",
           "T1078"
         ],
-        "id": "E00065"
+        "id": "E00062"
       },
       {
         "ts": "2025-11-17 02:48:03",
@@ -6064,7 +6007,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · Lumma",
         "mitre": [],
-        "id": "E00066"
+        "id": "E00063"
       },
       {
         "ts": "2025-11-17 04:32:31",
@@ -6077,7 +6020,7 @@
         "mitre": [
           "T1555"
         ],
-        "id": "E00067"
+        "id": "E00064"
       },
       {
         "ts": "2025-11-25 05:28:53",
@@ -6088,7 +6031,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · woojin-heat.example · 출처 breach:vendorportal-2024",
         "mitre": [],
-        "id": "E00068"
+        "id": "E00065"
       },
       {
         "ts": "2025-12-02 08:47:37",
@@ -6099,7 +6042,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 203.0.113.11 · Lumma",
         "mitre": [],
-        "id": "E00069"
+        "id": "E00066"
       },
       {
         "ts": "2025-12-04 01:14:52",
@@ -6112,7 +6055,7 @@
         "mitre": [
           "T1555"
         ],
-        "id": "E00070"
+        "id": "E00067"
       },
       {
         "ts": "2025-12-04 01:51:20",
@@ -6123,7 +6066,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 192.0.2.8 · Lumma",
         "mitre": [],
-        "id": "E00071"
+        "id": "E00068"
       },
       {
         "ts": "2025-12-12 01:46:29",
@@ -6134,7 +6077,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · Vidar",
         "mitre": [],
-        "id": "E00072"
+        "id": "E00069"
       },
       {
         "ts": "2025-12-21 04:23:48",
@@ -6145,7 +6088,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · Vidar",
         "mitre": [],
-        "id": "E00073"
+        "id": "E00070"
       },
       {
         "ts": "2025-12-21 16:38:12",
@@ -6158,7 +6101,7 @@
         "mitre": [
           "T1555"
         ],
-        "id": "E00074"
+        "id": "E00071"
       },
       {
         "ts": "2025-12-26 16:10:03",
@@ -6169,7 +6112,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · hangyul-sys.example · 출처 combolist:cloud-2025-mix",
         "mitre": [],
-        "id": "E00075"
+        "id": "E00072"
       },
       {
         "ts": "2026-01-02 05:44:27",
@@ -6180,7 +6123,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 203.0.113.11 · Vidar",
         "mitre": [],
-        "id": "E00076"
+        "id": "E00073"
       },
       {
         "ts": "2026-01-31 17:49:08",
@@ -6191,7 +6134,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 203.0.113.11 · RedLine",
         "mitre": [],
-        "id": "E00077"
+        "id": "E00074"
       },
       {
         "ts": "2026-02-05 07:55:06",
@@ -6204,7 +6147,7 @@
         "mitre": [
           "T1555"
         ],
-        "id": "E00078"
+        "id": "E00075"
       },
       {
         "ts": "2026-02-05 12:05:35",
@@ -6215,7 +6158,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · Raccoon",
         "mitre": [],
-        "id": "E00079"
+        "id": "E00076"
       },
       {
         "ts": "2026-02-05 12:17:29",
@@ -6226,7 +6169,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 192.0.2.8 · Raccoon",
         "mitre": [],
-        "id": "E00080"
+        "id": "E00077"
       },
       {
         "ts": "2026-02-06 20:31:25",
@@ -6237,7 +6180,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 203.0.113.11 · Vidar",
         "mitre": [],
-        "id": "E00081"
+        "id": "E00078"
       },
       {
         "ts": "2026-02-07 16:38:01",
@@ -6248,7 +6191,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · RedLine",
         "mitre": [],
-        "id": "E00082"
+        "id": "E00079"
       },
       {
         "ts": "2026-02-22 16:58:00",
@@ -6259,7 +6202,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · Vidar",
         "mitre": [],
-        "id": "E00083"
+        "id": "E00080"
       },
       {
         "ts": "2026-03-01 08:08:15",
@@ -6270,7 +6213,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 203.0.113.11 · Lumma",
         "mitre": [],
-        "id": "E00084"
+        "id": "E00081"
       },
       {
         "ts": "2026-03-02 05:23:22",
@@ -6281,7 +6224,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · Vidar",
         "mitre": [],
-        "id": "E00085"
+        "id": "E00082"
       },
       {
         "ts": "2026-03-02 20:53:23",
@@ -6294,7 +6237,7 @@
         "mitre": [
           "T1555"
         ],
-        "id": "E00086"
+        "id": "E00083"
       },
       {
         "ts": "2026-03-05 02:28:51",
@@ -6305,7 +6248,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · gaon-materials.example · 출처 telegram_channel:leakbase-kr",
         "mitre": [],
-        "id": "E00087"
+        "id": "E00084"
       },
       {
         "ts": "2026-03-09 04:42:30",
@@ -6318,7 +6261,7 @@
         "mitre": [
           "T1555"
         ],
-        "id": "E00088"
+        "id": "E00085"
       },
       {
         "ts": "2026-03-09 17:10:16",
@@ -6329,7 +6272,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · StealC",
         "mitre": [],
-        "id": "E00089"
+        "id": "E00086"
       },
       {
         "ts": "2026-03-14 09:53:40",
@@ -6340,7 +6283,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · Raccoon",
         "mitre": [],
-        "id": "E00090"
+        "id": "E00087"
       },
       {
         "ts": "2026-03-26 15:09:12",
@@ -6351,7 +6294,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · chungwoo-elec.example · 출처 telegram_channel:leakbase-kr",
         "mitre": [],
-        "id": "E00091"
+        "id": "E00088"
       },
       {
         "ts": "2026-03-28 22:59:43",
@@ -6362,7 +6305,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 203.0.113.11 · Vidar",
         "mitre": [],
-        "id": "E00092"
+        "id": "E00089"
       },
       {
         "ts": "2026-04-10 22:46:50",
@@ -6373,7 +6316,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · woojin-heat.example · 출처 darkweb_forum:breachforums-repost",
         "mitre": [],
-        "id": "E00093"
+        "id": "E00090"
       },
       {
         "ts": "2026-04-12 14:15:55",
@@ -6384,7 +6327,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · samik-precision.example · 출처 combolist:antipublic-2026",
         "mitre": [],
-        "id": "E00094"
+        "id": "E00091"
       },
       {
         "ts": "2026-04-20 16:05:54",
@@ -6395,7 +6338,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · nuri-aeromech.example · 출처 breach:vendorportal-2024",
         "mitre": [],
-        "id": "E00095"
+        "id": "E00092"
       },
       {
         "ts": "2026-04-26 20:04:38",
@@ -6409,7 +6352,7 @@
           "T1555",
           "T1078"
         ],
-        "id": "E00096"
+        "id": "E00093"
       },
       {
         "ts": "2026-04-26 20:10:34",
@@ -6420,7 +6363,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · StealC",
         "mitre": [],
-        "id": "E00097"
+        "id": "E00094"
       },
       {
         "ts": "2026-04-30 03:22:54",
@@ -6431,7 +6374,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 203.0.113.11 · RedLine",
         "mitre": [],
-        "id": "E00098"
+        "id": "E00095"
       },
       {
         "ts": "2026-05-07 09:25:42",
@@ -6445,7 +6388,7 @@
           "T1555",
           "T1078"
         ],
-        "id": "E00099"
+        "id": "E00096"
       },
       {
         "ts": "2026-05-07 10:59:16",
@@ -6456,7 +6399,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · sejong-tactcom.example · 출처 breach:vendorportal-2024",
         "mitre": [],
-        "id": "E00100"
+        "id": "E00097"
       },
       {
         "ts": "2026-05-23 21:56:34",
@@ -6467,7 +6410,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 192.0.2.8 · StealC",
         "mitre": [],
-        "id": "E00101"
+        "id": "E00098"
       },
       {
         "ts": "2026-05-24 22:12:45",
@@ -6481,7 +6424,7 @@
           "T1555",
           "T1078"
         ],
-        "id": "E00102"
+        "id": "E00099"
       },
       {
         "ts": "2026-05-31 17:48:46",
@@ -6495,7 +6438,7 @@
           "T1555",
           "T1078"
         ],
-        "id": "E00103"
+        "id": "E00100"
       },
       {
         "ts": "2026-06-11 18:17:51",
@@ -6506,7 +6449,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 198.51.100.44 · Lumma",
         "mitre": [],
-        "id": "E00104"
+        "id": "E00101"
       },
       {
         "ts": "2026-06-12 02:05:46",
@@ -6517,7 +6460,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · 203.0.113.11 · Raccoon",
         "mitre": [],
-        "id": "E00105"
+        "id": "E00102"
       },
       {
         "ts": "2026-06-12 07:56:36",
@@ -6531,7 +6474,7 @@
           "T1555",
           "T1078"
         ],
-        "id": "E00106"
+        "id": "E00103"
       },
       {
         "ts": "2026-06-16 07:10:26",
@@ -6542,7 +6485,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · taesung-pcb.example · 출처 telegram_channel:leakbase-kr",
         "mitre": [],
-        "id": "E00107"
+        "id": "E00104"
       },
       {
         "ts": "2026-06-19 07:14:04",
@@ -6555,7 +6498,7 @@
         "mitre": [
           "T1555"
         ],
-        "id": "E00108"
+        "id": "E00105"
       },
       {
         "ts": "2026-06-22 20:07:01",
@@ -6569,7 +6512,7 @@
           "T1555",
           "T1078"
         ],
-        "id": "E00109"
+        "id": "E00106"
       },
       {
         "ts": "2026-06-22 23:17:15",
@@ -6580,7 +6523,7 @@
         "rule": "C2-BEACON",
         "message": "C2 비콘 관측 · cdn-update-sync.example · RedLine",
         "mitre": [],
-        "id": "E00110"
+        "id": "E00107"
       },
       {
         "ts": "2026-06-25 03:43:47",
@@ -6591,7 +6534,7 @@
         "rule": "CAMPAIGN-C2",
         "message": "C2 비콘 관측 · cdn-update-sync.example · RedLine",
         "mitre": [],
-        "id": "E00111"
+        "id": "E00108"
       },
       {
         "ts": "2026-06-25 07:08:47",
@@ -6605,7 +6548,7 @@
           "T1555",
           "T1078"
         ],
-        "id": "E00112"
+        "id": "E00109"
       },
       {
         "ts": "2026-06-25 23:59:59",
@@ -6618,7 +6561,7 @@
         "mitre": [
           "T1195.002"
         ],
-        "id": "E00113"
+        "id": "E00110"
       },
       {
         "ts": "2026-06-25 23:59:59",
@@ -6629,7 +6572,7 @@
         "rule": "EARLY-WARNING",
         "message": "조기경보 발령 · CAMP-REDLINE-260622-E149 공급망 표적 정황",
         "mitre": [],
-        "id": "E00114"
+        "id": "E00111"
       },
       {
         "ts": "2026-06-26 16:28:07",
@@ -6642,7 +6585,7 @@
         "mitre": [
           "T1555"
         ],
-        "id": "E00115"
+        "id": "E00112"
       },
       {
         "ts": "2026-06-27 02:43:55",
@@ -6653,7 +6596,7 @@
         "rule": "CRED-LEAK",
         "message": "유출 자격증명 관측 · nuri-aeromech.example · 출처 telegram_channel:leakbase-kr",
         "mitre": [],
-        "id": "E00116"
+        "id": "E00113"
       },
       {
         "ts": "2026-07-01 20:23:28",
@@ -6666,7 +6609,7 @@
         "mitre": [
           "T1555"
         ],
-        "id": "E00117"
+        "id": "E00114"
       },
       {
         "ts": "2026-07-03 13:02:01",
@@ -6677,7 +6620,7 @@
         "rule": "CAMPAIGN-C2",
         "message": "C2 비콘 관측 · cdn-update-sync.example · RedLine",
         "mitre": [],
-        "id": "E00118"
+        "id": "E00115"
       },
       {
         "ts": "2026-07-03 17:05:37",
@@ -6691,20 +6634,20 @@
           "T1555",
           "T1078"
         ],
-        "id": "E00119"
+        "id": "E00116"
       }
     ],
     "stats": {
-      "total": 119,
+      "total": 116,
       "by_severity": {
-        "critical": 21,
-        "high": 42,
-        "medium": 56,
+        "critical": 20,
+        "high": 39,
+        "medium": 57,
         "low": 0
       },
       "by_source": {
         "cred_leak": 45,
-        "stealer": 27,
+        "stealer": 24,
         "c2": 43,
         "correlation": 2,
         "early_warning": 2
@@ -6738,7 +6681,7 @@
         }
       ],
       "unmatched_detected": [
-        "CAMP-REDLINE-250803-D6B7"
+        "CAMP-REDLINE-250814-D6B7"
       ]
     },
     "active_compromise_detection": {
@@ -6754,12 +6697,12 @@
       "f1": 1.0,
       "naive_baseline": {
         "rule": "회사 도메인 감염이면 활성으로 간주",
-        "precision": 0.148,
+        "precision": 0.167,
         "recall": 1.0,
-        "false_positive": 23
+        "false_positive": 20
       },
-      "decoy_cases": 23,
-      "false_positive_reduction": 23,
+      "decoy_cases": 20,
+      "false_positive_reduction": 20,
       "false_positive_reduction_pct": 100.0
     },
     "lead_time": {
@@ -6771,7 +6714,7 @@
       "모든 회사명·도메인·행위자·C2는 합성/가공 데이터(예약 도메인·문서용 IP)",
       "정답셋은 생성기가 따로 기록한 ground_truth.json — 분석 엔진은 읽지 않는다",
       "캠페인: 탐지 2건 중 정답과 일치 1건 (정답 1건, 구성 로그 Jaccard ≥ 0.5)",
-      "활성 침해 오탐은 기준 규칙 23건, SCCE 0건",
+      "활성 침해 오탐은 기준 규칙 20건, SCCE 0건",
       "이 수치는 데모 시나리오 1개 기준이며, 정답이 설계된 합성 데이터라 실데이터보다 높게 나오기 쉽다"
     ]
   }

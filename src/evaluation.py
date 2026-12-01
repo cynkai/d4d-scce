@@ -9,6 +9,7 @@
   - 활성 침해: 로그 단위로 우리 규칙과 나이브 규칙을 각각 정답과 대조한다.
 """
 
+from matcher import vendor_scopes
 from scoring import detect_active_compromise
 
 MATCH_JACCARD = 0.5
@@ -85,6 +86,7 @@ def evaluate_active(stealers, active_log_ids):
         gt = log.get("log_id") in truth
         if log.get("is_corporate") and not gt:
             decoys += 1  # 나이브가 낚일 수 있는 경우(회사 감염이나 실제로는 비활성)
-        ours.append((detect_active_compromise(log)["is_active"], gt))
+        active = any(detect_active_compromise(scope)["is_active"] for scope in vendor_scopes(log))
+        ours.append((active, gt))
         naive.append((bool(log.get("is_corporate")), gt))
     return confusion(ours), confusion(naive), decoys

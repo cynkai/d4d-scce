@@ -9,7 +9,9 @@ collect(원시 로그) → detect(룰 발화) 층. 이 스트림에서 탐지가
 
 import random
 
-HIGH = {"vpn", "sso", "admin_panel", "cloud_console", "code_repo"}
+from matcher import vendor_scopes
+from scoring import HIGH_CATEGORIES
+
 CAT_KO = {"vpn": "VPN", "sso": "SSO", "admin_panel": "ERP/관리자", "cloud_console": "클라우드콘솔",
           "code_repo": "코드저장소", "webmail": "웹메일", "saas": "SaaS", "generic": "포털"}
 
@@ -34,23 +36,24 @@ def build_siem(vendors, leaks, stealers, campaigns, seed=42):
 
     # 스틸러 감염 이벤트 (전부)
     for s in stealers:
-        vid = s.get("vendor_id")
-        cats = sorted({c["category"] for c in s.get("credentials", []) if c["category"] in HIGH})
-        active = bool(vid and cats)
         ts = _ts(rng, s["infection_date"])
-        if active:
-            ev(ts, "critical", "stealer", vid, "ACTIVE-COMPROMISE",
-               f"{s['stealer_family']} 감염 · {s['machine_id']} · 내부망 유출 "
-               f"({', '.join(CAT_KO.get(c, c) for c in cats)})", ["T1555", "T1078"])
-        elif vid:
-            ev(ts, "high", "stealer", vid, "STEALER-INFECTION",
-               f"{s['stealer_family']} 감염 탐지 · {s['machine_id']}", ["T1555"])
+        for scoped in vendor_scopes(s):
+            vid = scoped["vendor_id"]
+            cats = sorted({c["category"] for c in scoped.get("credentials", [])
+                           if c["category"] in HIGH_CATEGORIES})
+            if cats:
+                ev(ts, "critical", "stealer", vid, "ACTIVE-COMPROMISE",
+                   f"{s['stealer_family']} 감염 · {s['machine_id']} · 내부망 유출 "
+                   f"({', '.join(CAT_KO.get(c, c) for c in cats)})", ["T1555", "T1078"])
+            else:
+                ev(ts, "high", "stealer", vid, "STEALER-INFECTION",
+                   f"{s['stealer_family']} 감염 탐지 · {s['machine_id']}", ["T1555"])
         # C2 비콘
         if s.get("c2_host"):
             lid = s.get("log_id")
             campaign_beacon = lid in campaign_dates and s["infection_date"] >= campaign_dates[lid]
             sev = "critical" if campaign_beacon else "medium"
-            ev(_ts(rng, s["infection_date"]), sev, "c2", vid,
+            ev(_ts(rng, s["infection_date"]), sev, "c2", s.get("vendor_id"),
                "CAMPAIGN-C2" if campaign_beacon else "C2-BEACON",
                f"C2 비콘 관측 · {s['c2_host']}" + (f" · {s['stealer_family']}" if s.get("stealer_family") else ""))
 

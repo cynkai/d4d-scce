@@ -115,35 +115,54 @@ def _lookalike_of(host: str, idx: dict):
 
 
 # ---- 매칭 -----------------------------------------------------------------
-def match_leaks(leaks: list, idx: dict) -> dict:
-    """vendor_id -> [leaked records]. 정확/서브도메인 귀속. 매칭 안 되면 버림(노이즈)."""
-    out = {}
-    for r in leaks:
-        host = _domain_of_email(r["email"])
-        v, method = _resolve_exact(host, idx)
-        if v:
-            r = dict(r, vendor_id=v["vendor_id"], match_method=method)
-            out.setdefault(v["vendor_id"], []).append(r)
-    return out
+def attribute_leaks(leaks: list, idx: dict) -> list:
+    """전체 관측 순서를 유지하며 이메일 도메인으로 업체를 판정한다."""
+    observations = []
+    for row in leaks:
+        host = _domain_of_email(row["email"])
+        vendor, method = _resolve_exact(host, idx)
+        observations.append(dict(row, domain=host, vendor_id=vendor["vendor_id"] if vendor else None,
+                                 is_corporate=bool(vendor), match_method=method))
+    return observations
 
 
-def match_stealers(stealers: list, idx: dict) -> dict:
-    """
-    vendor_id -> [stealer logs].
-    각 로그의 credentials 중 회사 도메인에 걸리는 것만 남겨 재구성하고,
-    그 로그를 해당 vendor 로 귀속.
-    """
-    out = {}
+def attribute_stealers(stealers: list, idx: dict) -> list:
+    """원본 로그 하나에 업체별 근거를 묶고, 업체가 하나일 때만 로그 자체를 귀속한다."""
+    observations = []
     for log in stealers:
         vendor_creds = {}
         for c in log.get("credentials", []):
             v, method = _resolve_exact(_domain_of_url(c["url"]), idx)
             if v:
                 vendor_creds.setdefault(v["vendor_id"], []).append(dict(c, match_method=method))
-        for vid, creds in vendor_creds.items():
-            scoped = dict(log, vendor_id=vid, credentials=creds)
-            out.setdefault(vid, []).append(scoped)
+        scopes = [dict(log, vendor_id=vid, is_corporate=True, credentials=creds)
+                  for vid, creds in vendor_creds.items()]
+        owner = scopes[0]["vendor_id"] if len(scopes) == 1 else None
+        observations.append(dict(log, vendor_id=owner, is_corporate=bool(scopes), vendor_scopes=scopes))
+    return observations
+
+
+def vendor_scopes(log: dict) -> list:
+    """업체별 근거를 반환한다. 이미 한 업체에 귀속한 단일 로그도 받는다."""
+    if "vendor_scopes" in log:
+        return log["vendor_scopes"]
+    return [log] if log.get("vendor_id") else []
+
+
+def group_by_vendor(rows) -> dict:
+    out = {}
+    for row in rows:
+        if row["vendor_id"] is not None:
+            out.setdefault(row["vendor_id"], []).append(row)
     return out
+
+
+def match_leaks(leaks: list, idx: dict) -> dict:
+    return group_by_vendor(attribute_leaks(leaks, idx))
+
+
+def match_stealers(stealers: list, idx: dict) -> dict:
+    return group_by_vendor(scope for log in attribute_stealers(stealers, idx) for scope in vendor_scopes(log))
 
 
 # ---- branch 1: 룩얼라이크(사칭 도메인) 탐지 -------------------------------

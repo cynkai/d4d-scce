@@ -29,8 +29,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 
 from adapters import get_adapter                       # noqa: E402
 from report_dates import REPORT_DATE, observed_by      # noqa: E402
-from matcher import (build_domain_index, match_leaks, match_stealers,  # noqa: E402
-                     detect_lookalikes, link_identities)
+from matcher import (attribute_leaks, attribute_stealers, build_domain_index,  # noqa: E402
+                     detect_lookalikes, group_by_vendor, link_identities, vendor_scopes)
 from scoring import score_vendor, classify  # noqa: E402
 from recommender import build_advisory                 # noqa: E402
 import mitre, ioc, correlation, enrich, replay, siem, forecast, evaluation  # noqa: E402
@@ -303,8 +303,10 @@ def run(source="mock", write=True, **kw):
     stealers = [log for log in all_stealers if observed_by(log["infection_date"])]
 
     idx = build_domain_index(vendors)
-    leaks_by_v = match_leaks(leaks, idx)
-    stealers_by_v = match_stealers(stealers, idx)
+    leaks = attribute_leaks(leaks, idx)
+    stealers = attribute_stealers(stealers, idx)
+    leaks_by_v = group_by_vendor(leaks)
+    stealers_by_v = group_by_vendor(scope for log in stealers for scope in vendor_scopes(log))
     lookalikes = detect_lookalikes(leaks, stealers, idx)
     cross_vendor_links = link_identities(leaks_by_v, stealers_by_v, vendors)
 

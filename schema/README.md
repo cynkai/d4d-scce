@@ -27,9 +27,9 @@
 | 필드 | 타입 | 의미 |
 |---|---|---|
 | `record_id` | str | `L00001`… |
-| `email` / `domain` | str | 도메인이 매칭 키 |
-| `vendor_id` | str\|null | 매칭된 협력사. null=노이즈(비협력사) |
-| `is_corporate` | bool | 협력사 도메인 여부 |
+| `email` / `domain` | str | 이메일의 호스트 부분을 협력사 도메인과 매칭 |
+| `vendor_id` | str\|null (선택) | 원본에 표시된 협력사 ID. 보고서는 이메일 도메인으로 업체를 판정 |
+| `is_corporate` | bool (선택) | 원본에 표시된 협력사 여부 |
 | `password_type` | `plaintext`\|`hash` | 평문이면 즉시 악용 가능 → 가중↑ |
 | `source` | str | `combolist:*` / `breach:*` / `darkweb_forum:*` / `telegram_channel:*` |
 | `first_seen` | date | 최초 관측일. **최근일수록 가중↑** |
@@ -45,8 +45,8 @@
 | `infection_date` | date | 감염일. **최근일수록 활성 위험↑** |
 | `machine_id` | str | 감염 단말 식별자 |
 | `country` | str | KR 등 |
-| `vendor_id` | str\|null | 매칭 협력사 |
-| `is_corporate` | bool | 회사 자격증명 포함 여부 |
+| `vendor_id` | str\|null (선택) | 원본에 표시된 협력사 ID. 보고서는 각 `credentials[].url`의 호스트로 업체를 판정 |
+| `is_corporate` | bool (선택) | 원본에 표시된 회사 자격증명 포함 여부 |
 | `active_compromise` | bool | **파생 신호** — 회사 도메인 + HIGH 카테고리 유출 시 true |
 | `credentials` | [obj] | 이 기기가 흘린 자격증명 목록 |
 
