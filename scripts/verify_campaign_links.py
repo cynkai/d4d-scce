@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Check offline campaign pivots and triage. Set CHROMIUM_PATH to use a local browser."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from shutil import copytree
+from tempfile import TemporaryDirectory
+
+from playwright.sync_api import Page, expect, sync_playwright
+
+
+def login(page: Page, root: Path) -> None:
+    page.goto((root / "web/login.html").as_uri())
+    page.get_by_role("button", name="콘솔 접속").click()
+    expect(page.locator("#tag-source")).to_contain_text("OFFLINE")
+
+
+def vendor_campaigns(page: Page, root: Path) -> None:
+    report = json.loads((root / "data/report.json").read_text(encoding="utf-8"))
+    campaigns = [c for c in report["campaigns"]
+                 if any(v["vendor_id"] == "V006" for v in c["affected_vendors"])]
+    assert len(campaigns) == 2, "V006 must exercise both built-in campaigns"
+    page.locator('[data-view="investigate"]').click()
+    for campaign in campaigns:
+        page.locator('.ent[data-k="vendor:V006"]').click()
+        page.locator(f'#invest-detail .pivot[data-k="camp:{campaign["campaign_id"]}"]').click()
+        expect(page.locator("#invest-detail .dt-name")).to_have_text(campaign["campaign_id"])
+        page.locator('#invest-detail .pivot[data-k="vendor:V006"]').click()
+        expect(page.locator("#invest-detail .dt-name")).to_have_text("동방센서텍")
+
+
+def noncritical_pivots(page: Page, root: Path) -> None:
+    report = json.loads((root / "data/report.json").read_text(encoding="utf-8"))
+    page.locator('[data-view="investigate"]').click()
+    for vendor_id in ("V009", "V011"):
+        vendor = next(v for v in report["ranked_vendors"] if v["vendor_id"] == vendor_id)
+        assert not vendor["status"].startswith("CRITICAL")
+        campaign = next(c for c in report["campaigns"]
+                        if any(v["vendor_id"] == vendor_id for v in c["affected_vendors"]))
+        for key, title in (("camp:" + campaign["campaign_id"], campaign["campaign_id"]),
+                           ("c2:" + campaign["c2_host"], campaign["c2_host"])):
+            page.locator(f'.ent[data-k="{key}"]').click()
+            page.locator(f'#invest-detail .pivot[data-k="vendor:{vendor_id}"]').click()
+            expect(page.locator("#invest-detail .dt-name")).to_have_text(vendor["name"])
+            page.locator(f'#invest-detail .pivot[data-k="{key}"]').click()
+            expect(page.locator("#invest-detail .dt-name")).to_have_text(title)
+
+
+def make_fixture(root: Path, destination: Path, *, legacy: bool = False) -> None:
+    """Copy the offline bundle; only the temporary report gets synthetic incidents."""
+    copytree(root / "web", destination / "web")
+    report = json.loads((root / "data/report.json").read_text(encoding="utf-8"))
+    vendors = {v["vendor_id"]: v for v in report["ranked_vendors"]}
+    unique = vendors["V006"]["active_incidents"]
+    incident = vendors["V007"]["active_incidents"][0].copy()
+    incident["log_id"] = "SHARED-LOG"
+    for vendor in vendors.values():
+        vendor["active_incidents"] = [incident.copy()] if vendor["vendor_id"] in ("V007", "V003") else []
+    if legacy:
+        vendors["V006"]["active_incidents"] = unique
+    campaign = report["campaigns"][0].copy()
+    campaign.update(campaign_id="CAMP-UNRELATED", threat_actor="Unrelated Actor",
+                    log_ids=["OTHER-LOG"], machines=[incident["machine_id"]],
+                    affected_vendors=[{"vendor_id": key, "name": vendors[key]["name"]}
+                                      for key in ("V007", "V003")], affected_count=2)
+    related = campaign.copy()
+    related.update(campaign_id="CAMP-RELATED", threat_actor="Related Actor", log_ids=["SHARED-LOG"],
+                   affected_vendors=[{"vendor_id": key, "name": vendors[key]["name"]}
+                                     for key in ("V007", "V006")])
+    report["campaigns"] = [campaign, related]
+    (destination / "web/report_data.js").write_text(
+        "window.__REPORT__ = " + json.dumps(report, ensure_ascii=False) + ";\n", encoding="utf-8")
+
+
+def incident_attribution(page: Page, _root: Path) -> None:
+    page.locator('[data-view="triage"]').click()
+    cards = page.locator(".inc")
+    expect(cards).to_have_count(2)
+    member = cards.filter(has_text="태성회로")
+    expect(member.locator(".inc-tags .chip")).to_have_text("CAMP-RELATED · Related Actor")
+    # The second vendor shares the log, but is outside the related campaign.
+    expect(cards.filter(has_text="세종전술통신").locator(".inc-tags .chip")).to_have_count(0)
+
+
+def shared_log_state(page: Page, _root: Path) -> None:
+    page.locator('[data-view="triage"]').click()
+    first = page.locator(".inc").filter(has_text="태성회로").filter(has_text="SHARED-LOG")
+    second = page.locator(".inc").filter(has_text="세종전술통신").filter(has_text="SHARED-LOG")
+    expect(first).to_have_count(1)
+    expect(second).to_have_count(1)
+    expect(page.locator("#nav-triage-badge")).to_have_text("2")
+    first.locator('.inc-actions button[data-a="assign"]').click()
+    first.locator('.inc-actions button[data-a="contain"]').click()
+    for reloaded in (False, True):
+        if reloaded:
+            page.reload()
+            expect(page.locator("#tag-source")).to_contain_text("OFFLINE")
+            expect(page.locator("#nav-triage-badge")).to_have_text("1")
+            page.locator('[data-view="triage"]').click()
+        expect(first.locator(".st-pill")).to_have_text("조치완료")
+        expect(first.locator(".assignee")).to_contain_text("김분석")
+        expect(second.locator(".st-pill")).to_have_text("신규")
+        expect(second.locator(".assignee")).to_contain_text("미지정")
+        expect(second.locator('.inc-actions button[data-a="ack"]')).to_be_enabled()
+        expect(page.locator("#nav-triage-badge")).to_have_text("1")
+
+
+def legacy_state(page: Page, _root: Path) -> None:
+    # The old log-only format is test input; assertions use only the visible UI.
+    page.evaluate("""() => sessionStorage.setItem('scce_triage', JSON.stringify({
+        C00003: {status: 'INVESTIGATING', assignee: '이대응', dispatched: true, deadline: 1},
+        'SHARED-LOG': {status: 'CONTAINED', assignee: '박관제', dispatched: true, deadline: 1}
+    }))""")
+    unique = page.locator(".inc").filter(has_text="동방센서텍").filter(has_text="C00003")
+    shared = page.locator(".inc").filter(has_text="SHARED-LOG")
+    for _ in range(2):
+        page.reload()
+        expect(page.locator("#tag-source")).to_contain_text("OFFLINE")
+        expect(page.locator("#nav-triage-badge")).to_have_text("3")
+        page.locator('[data-view="triage"]').click()
+        expect(unique.locator(".st-pill")).to_have_text("조사중")
+        expect(unique.locator(".assignee")).to_contain_text("이대응")
+        expect(unique.locator('.inc-actions button[data-a="dispatch"]')).to_have_text("발송됨✓")
+        expect(unique.locator('.inc-actions button[data-a="dispatch"]')).to_be_disabled()
+        expect(unique.locator(".clock")).to_have_text("SLA 위반")
+        expect(shared).to_have_count(2)
+        for card in shared.all():
+            expect(card.locator(".st-pill")).to_have_text("신규")
+            expect(card.locator(".assignee")).to_contain_text("미지정")
+            expect(card.locator('.inc-actions button[data-a="dispatch"]')).to_be_enabled()
+            expect(card.locator(".clock")).not_to_have_text("SLA 위반")
+        expect(page.locator("#nav-triage-badge")).to_have_text("3")
+
+
+def main() -> None:
+    root = Path(__file__).resolve().parents[1]
+    with TemporaryDirectory(prefix="scce-campaign-") as temporary, sync_playwright() as playwright:
+        fixture = Path(temporary) / "shared"
+        legacy_fixture = Path(temporary) / "legacy"
+        make_fixture(root, fixture)
+        make_fixture(root, legacy_fixture, legacy=True)
+        with playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH")) as browser:
+            for scenario, bundle in (
+                (vendor_campaigns, root), (noncritical_pivots, root),
+                (incident_attribution, fixture), (shared_log_state, fixture),
+                (legacy_state, legacy_fixture),
+            ):
+                with browser.new_context(offline=True) as context:
+                    page = context.new_page()
+                    page.set_default_timeout(5000)
+                    login(page, bundle)
+                    scenario(page, bundle)
+                    print(f"PASS {scenario.__name__}", flush=True)
+            print(f"Campaign links and triage passed in Chromium {browser.version}")
+
+
+if __name__ == "__main__":
+    main()

@@ -42,3 +42,5 @@ jobs:
         run: python -m playwright install --with-deps --only-shell chromium
       - name: SIEM playback regression
         run: python scripts/verify_siem_playback.py
+      - name: Campaign links and triage regression
+        run: python scripts/verify_campaign_links.py
