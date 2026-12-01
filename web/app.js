@@ -246,6 +246,20 @@
   const CAT_KO = { vpn: "VPN", sso: "SSO", admin_panel: "ERP/관리자", cloud_console: "클라우드콘솔",
     code_repo: "코드저장소", webmail: "웹메일", saas: "SaaS", generic: "포털" };
 
+  function responseImpactHtml(impact) {
+    if (!impact) return "";
+    if (impact.residual_risk > impact.pre_risk) {
+      return '<div class="score-def">잔여위험을 다시 계산하려면 보고서를 새로 생성하세요.</div>';
+    }
+    const pct = impact.risk_reduction_pct;
+    const reduction = impact.pre_risk > 0 && Number.isFinite(pct) ? `${pct}%` : "산출 불가";
+    return `<div class="impact-mini">
+      <span>조치 전 <b>${esc(impact.pre_risk)}</b></span><i></i>
+      <span>조치 후 예상 <b>${esc(impact.residual_risk)}</b></span>
+      <span>감소율 <em>${reduction}</em></span>
+    </div>`;
+  }
+
   function renderDetail(v, adv) {
     $("#detail-hint").textContent = v.vendor_id;
     const b = $("#detail-body"); b.innerHTML = "";
@@ -286,6 +300,7 @@
       `<span class="mult">raw ${raw.toFixed(1)} <span class="op">×</span> 임무영향 ${bd.mission_multiplier}
          <span class="op">=</span> <b class="final">${v.risk_score.toFixed(1)}</b></span>`;
     b.appendChild(legend);
+    b.insertAdjacentHTML("beforeend", responseImpactHtml(v.response_impact));
 
     // 킬체인 도달성 + 순위 분석 (branch 3·4)
     const ra = v.rank_analytics, reach = v.reach;
@@ -997,12 +1012,7 @@
             <div class="lbl">초동 대응 SLA</div>
             <div class="clock" data-clock="${i.id}">--:--</div>
           </div>
-          ${i.response_impact ? `<div class="impact-mini">
-            <span>조치 전 <b>${i.response_impact.pre_risk}</b></span>
-            <i></i>
-            <span>조치 후 <b>${i.response_impact.residual_risk}</b></span>
-            <em>-${i.response_impact.risk_reduction_pct}%</em>
-          </div>` : ""}
+          ${responseImpactHtml(i.response_impact)}
           <div class="inc-actions" data-id="${i.id}">
             <button class="act" data-a="ack" ${st.status !== "NEW" ? "disabled" : ""}>접수</button>
             <button class="act" data-a="assign">담당지정</button>
