@@ -1371,10 +1371,28 @@
         <td class="cnt">${r.count}</td></tr>`).join("");
   }
 
+  const stixExports = new WeakMap();
+
+  function stixUuid() {
+    if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+
+  function stixDate(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
+    const timestamp = value + "T00:00:00.000Z";
+    const date = new Date(timestamp);
+    return Number.isFinite(date.getTime()) && date.toISOString() === timestamp ? timestamp : "";
+  }
+
   function genExport(kind) {
     const iocs = REPORT.iocs || [];
-    const hosts = iocs.filter(i => i.type === "domain" || i.type === "ipv4").map(i => i.value);
-    const fams = iocs.filter(i => i.type === "malware_family").map(i => i.value);
+    const hosts = iocs.filter(i => i?.type === "domain" || i?.type === "ipv4").map(i => i.value);
+    const fams = iocs.filter(i => i?.type === "malware_family").map(i => i.value);
     if (kind === "sigma") {
       return `title: 방산 공급망 인포스틸러 C2 통신 탐지
 id: scce-${Date.now().toString(16)}
@@ -1398,30 +1416,55 @@ ${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
         hosts.map(h => h).join("\n");
     }
     if (kind === "stix") {
-      const objs = iocs.filter(i => i.type === "domain" || i.type === "ipv4").map((i, n) => ({
+      if (stixExports.has(REPORT)) return stixExports.get(REPORT);
+      const created = stixDate(REPORT.meta.generated_today);
+      const eligible = iocs.filter(i => (i?.type === "domain" || i?.type === "ipv4") &&
+        typeof i.value === "string" && i.value.trim() !== "" && !/[\u0000-\u001f\u007f]/.test(i.value));
+      if (!created || !eligible.length) return "";
+      const objs = eligible.map(i => ({
         type: "indicator", spec_version: "2.1",
-        id: "indicator--scce-" + n,
-        created: REPORT.meta.generated_today + "T00:00:00Z",
-        name: i.context, pattern_type: "stix",
-        pattern: i.type === "ipv4"
-          ? `[ipv4-addr:value = '${i.value}']`
-          : `[domain-name:value = '${i.value}']`,
-        labels: ["malicious-activity"],
+        id: "indicator--" + stixUuid(),
+        created, modified: created,
+        valid_from: stixDate(i.first_seen) || created,
+        name: i.value,
+        description: typeof i.context === "string" && i.context.trim() ? i.context : "Network indicator from the SCCE report.",
+        pattern_type: "stix",
+        pattern: `[${i.type === "ipv4" ? "ipv4-addr" : "domain-name"}:value = '${i.value.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}']`,
+        indicator_types: ["malicious-activity"],
+        ...(REPORT.meta.source === "mock" ? { labels: ["synthetic"] } : {}),
       }));
-      return JSON.stringify({ type: "bundle", id: "bundle--scce", objects: objs }, null, 2);
+      const output = JSON.stringify({ type: "bundle", id: "bundle--" + stixUuid(), objects: objs }, null, 2);
+      stixExports.set(REPORT, output);
+      return output;
     }
     return "";
   }
 
   function initIocExports() {
+    const preview = $("#export-pre"), copy = $("#export-copy"), download = $("#stix-download");
     document.querySelectorAll("[data-export]").forEach(btn =>
       btn.addEventListener("click", () => {
-        $("#export-pre").textContent = genExport(btn.dataset.export);
-        toast(btn.dataset.export.toUpperCase() + " 형식 생성");
+        const kind = btn.dataset.export;
+        const content = genExport(kind);
+        preview.textContent = content || (stixDate(REPORT.meta.generated_today)
+          ? "내보낼 도메인 또는 IPv4 지표가 없습니다."
+          : "보고서 기준일을 확인할 수 없어 STIX 파일을 만들 수 없습니다.");
+        copy.disabled = !content;
+        download.hidden = kind !== "stix" || !content;
+        if (!download.hidden && !download.hasAttribute("href")) {
+          const blob = new Blob([content], { type: "application/stix+json" });
+          download.href = URL.createObjectURL(blob);
+          download.download = `scce-stix-${REPORT.meta.generated_today}.json`;
+        }
+        if (content) toast(kind.toUpperCase() + " 형식 생성");
       }));
-    $("#export-copy").addEventListener("click", () => {
-      navigator.clipboard && navigator.clipboard.writeText($("#export-pre").textContent);
-      toast("클립보드에 복사됨");
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(preview.textContent);
+        toast("클립보드에 복사됨");
+      } catch {
+        toast("자동 복사를 사용할 수 없습니다. 미리보기에서 텍스트를 선택해 복사하세요.");
+      }
     });
   }
 

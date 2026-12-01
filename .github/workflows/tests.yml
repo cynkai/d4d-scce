@@ -36,11 +36,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Install isolated browser test dependency
-        run: pip install playwright==1.58.0
+      - name: Install isolated browser test dependencies
+        run: pip install playwright==1.58.0 stix2==3.0.1
       - name: Install Chromium headless shell
         run: python -m playwright install --with-deps --only-shell chromium
       - name: SIEM playback regression
         run: python scripts/verify_siem_playback.py
       - name: Campaign links and triage regression
         run: python scripts/verify_campaign_links.py
+      - name: STIX export regression
+        run: python scripts/verify_stix_export.py
