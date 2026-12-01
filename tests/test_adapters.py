@@ -1,4 +1,9 @@
 """Adapter contract (was scripts/test_adapters.py): mock data keeps the schema fields."""
+from datetime import date
+
+import pytest
+
+import stealthmole_client
 from adapters import BaseAdapter, MockAdapter, PartnerAdapter, get_adapter
 
 
@@ -15,3 +20,79 @@ def test_partner_adapter_interface_without_network():
     assert issubclass(PartnerAdapter, BaseAdapter)
     assert hasattr(PartnerAdapter, "check_connection")
     assert isinstance(get_adapter("partner"), PartnerAdapter)
+
+
+@pytest.mark.parametrize("retained_day", ["2026-12-01", "2026-12-02"])
+@pytest.mark.parametrize("future_first", [False, True])
+def test_partner_cutoff_filters_before_machine_grouping(
+    monkeypatch: pytest.MonkeyPatch, retained_day: str, future_first: bool,
+) -> None:
+    retained = {"computername": "SYNTHETIC", "leakeddate": retained_day,
+                "host": "vpn.example.test", "username": "retained"}
+    future = {"computername": "SYNTHETIC", "leakeddate": "2026-12-03",
+              "host": "admin.example.test", "username": "future"}
+    rows = [future, retained] if future_first else [retained, future]
+    monkeypatch.setattr(stealthmole_client, "search_domain",
+                        lambda *args, **kwargs: ({"data": rows}, None))
+    adapter = get_adapter("partner", domains=["example.test"], as_of=date(2026, 12, 2))
+
+    logs = adapter.load_stealers()
+
+    assert len(logs) == 1
+    assert logs[0]["infection_date"] == retained_day
+    assert [row["username"] for row in logs[0]["credentials"]] == ["retained"]
+
+
+def test_partner_cutoff_excludes_future_only_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [{"computername": "SYNTHETIC", "regdate": "2026-12-03"}]
+    monkeypatch.setattr(stealthmole_client, "search_domain",
+                        lambda *args, **kwargs: ({"data": rows}, None))
+    adapter = PartnerAdapter(domains=["example.test"], as_of=date(2026, 12, 2))
+
+    logs = adapter.load_stealers()
+
+    assert logs == []
+
+
+@pytest.mark.parametrize("raw_day", [None, "unparseable", "2026-02-30"])
+def test_partner_cutoff_rejects_invalid_observation_date(
+    monkeypatch: pytest.MonkeyPatch, raw_day: str | None,
+) -> None:
+    rows = [{"computername": "SYNTHETIC", "leakeddate": raw_day}]
+    monkeypatch.setattr(stealthmole_client, "search_domain",
+                        lambda *args, **kwargs: ({"data": rows}, None))
+    adapter = PartnerAdapter(domains=["example.test"], as_of=date(2026, 12, 2))
+
+    with pytest.raises(ValueError):
+        adapter.load_stealers()
+
+
+def test_partner_without_cutoff_preserves_raw_grouping(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [{"computername": "SYNTHETIC", "username": "undated"},
+            {"computername": "SYNTHETIC", "leakeddate": "2099-01-01", "username": "future"}]
+    monkeypatch.setattr(stealthmole_client, "search_domain",
+                        lambda *args, **kwargs: ({"data": rows}, None))
+    adapter = PartnerAdapter(domains=["example.test"])
+
+    logs = adapter.load_stealers()
+
+    assert len(logs) == 1
+    assert logs[0]["infection_date"] is None
+    assert [row["username"] for row in logs[0]["credentials"]] == ["undated", "future"]
+
+
+@pytest.mark.parametrize("future_first", [False, True])
+def test_partner_leak_cutoff_preserves_retained_record_id(
+    monkeypatch: pytest.MonkeyPatch, future_first: bool,
+) -> None:
+    retained = {"leaked_date": "2026-12-02", "email": "retained@example.test"}
+    future = {"leaked_date": "2026-12-03", "email": "future@example.test"}
+    rows = [future, retained] if future_first else [retained, future]
+    monkeypatch.setattr(stealthmole_client, "search_domain",
+                        lambda *args, **kwargs: ({"data": rows}, None))
+    adapter = PartnerAdapter(domains=["example.test"], as_of=date(2026, 12, 2))
+
+    leaks = adapter.load_leaks()
+
+    assert [(row["record_id"], row["email"], row["first_seen"]) for row in leaks] == [
+        ("CL-00001", "retained@example.test", "2026-12-02")]

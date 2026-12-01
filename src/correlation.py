@@ -14,13 +14,13 @@
 import hashlib
 from datetime import date
 
-TODAY = date(2026, 7, 4)
+from report_dates import REPORT_DATE as TODAY, observed_by, parse_day
+
 WINDOW_DAYS = 14  # 캠페인으로 묶는 시간창
 
 
 def _age(iso):
-    y, m, d = map(int, iso.split("-"))
-    return (TODAY - date(y, m, d)).days
+    return (TODAY - parse_day(iso)).days
 
 
 def _time_clusters(logs: list) -> list:
@@ -45,12 +45,11 @@ def detect_campaigns(stealers: list, vendors: list, split_by_time: bool = True, 
     as_of 지정 시 그날까지 관측된 로그로만 묶음을 구성한다.
     """
     vname = {v["vendor_id"]: v["name"] for v in vendors}
-    cutoff = as_of.isoformat() if as_of else None
     groups = {}
     for log in stealers:
         c2 = log.get("c2_host")
         vid = log.get("vendor_id")
-        if not (c2 and vid) or (cutoff and log["infection_date"] > cutoff):
+        if not (c2 and vid) or (as_of is not None and not observed_by(log["infection_date"], as_of)):
             continue
         key = (log.get("stealer_family"), c2)
         groups.setdefault(key, []).append(log)

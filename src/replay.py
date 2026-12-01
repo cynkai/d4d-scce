@@ -11,19 +11,14 @@
 즉 배경 노이즈가 아니라 '우리를 뚫은 그 작전'을 언제 먼저 봤는가.
 """
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 from correlation import detect_campaigns
+from report_dates import REPORT_DATE as TODAY, parse_day
 
-TODAY = date(2026, 7, 4)
 ACTIVE_WINDOW = 30
 HIGH = {"vpn", "sso", "admin_panel", "cloud_console", "code_repo"}
 CROWN_JEWEL = "태성회로"
-
-
-def _d(iso):
-    y, m, dd = map(int, iso.split("-"))
-    return date(y, m, dd)
 
 
 def build_replay(vendors, leaks, stealers, days=32, *, campaigns=None):
@@ -43,21 +38,21 @@ def build_replay(vendors, leaks, stealers, days=32, *, campaigns=None):
 
     for i in range(days + 1):
         d = start + timedelta(days=i)
-        L = [x for x in leaks if _d(x["first_seen"]) <= d]
-        S = [x for x in stealers if _d(x["infection_date"]) <= d]
+        L = [x for x in leaks if parse_day(x["first_seen"]) <= d]
+        S = [x for x in stealers if parse_day(x["infection_date"]) <= d]
 
         # as-of 활성 침해(전체) — 화면 통계·상태 표시용(배경 신호 포함, 정상)
         active = []
         for log in S:
             if not log.get("vendor_id"):
                 continue
-            if _d(log["infection_date"]) < d - timedelta(days=ACTIVE_WINDOW):
+            if parse_day(log["infection_date"]) < d - timedelta(days=ACTIVE_WINDOW):
                 continue
             if {c["category"] for c in log.get("credentials", [])} & HIGH:
                 active.append(log)
 
         # 주 캠페인 as-of 확산 (걸린 협력사 수)
-        prim_vendors = {l["vendor_id"] for l in prim_logs if _d(l["infection_date"]) <= d}
+        prim_vendors = {l["vendor_id"] for l in prim_logs if parse_day(l["infection_date"]) <= d}
         prim_count = len(prim_vendors)
         campaign_detected = prim_count >= 2
 
@@ -99,7 +94,7 @@ def build_replay(vendors, leaks, stealers, days=32, *, campaigns=None):
             "events": events[:4],
         })
 
-    lead = (_d(hero_peak) - _d(ew_day)).days if (ew_day and hero_peak) else None
+    lead = (parse_day(hero_peak) - parse_day(ew_day)).days if (ew_day and hero_peak) else None
     return {
         "snapshots": snaps,
         "early_warning_day": ew_day,

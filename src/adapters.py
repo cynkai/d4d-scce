@@ -12,6 +12,9 @@ PartnerAdapter : StealthMole 등 파트너 API. 현장에서 접근 확보되면
 
 import json
 import os
+from datetime import date
+
+from report_dates import observed_by
 
 
 class BaseAdapter:
@@ -51,10 +54,11 @@ class PartnerAdapter(BaseAdapter):
     - self.domains 를 안 주면 vendors.json의 도메인을 자동으로 순회한다.
     """
 
-    def __init__(self, vendor_source=None, domains=None, limit=50):
+    def __init__(self, vendor_source=None, domains=None, limit=50, *, as_of: date | None = None):
         self.vendor_source = vendor_source or MockAdapter()
         self.domains = domains
         self.limit = limit
+        self.as_of = as_of
 
     def load_vendors(self):
         return self.vendor_source.load_vendors()
@@ -80,6 +84,9 @@ class PartnerAdapter(BaseAdapter):
             if error:
                 continue
             for item in (data or {}).get("data", []):
+                first_seen = sm.to_iso_date(item.get("leaked_date"))
+                if self.as_of is not None and not observed_by(first_seen, self.as_of):
+                    continue
                 rid += 1
                 out.append({
                     "record_id": f"CL-{rid:05d}",
@@ -87,7 +94,7 @@ class PartnerAdapter(BaseAdapter):
                     "domain": item.get("domain", domain),
                     "password_type": "plaintext",  # CL이 해시 여부를 안 줌 — 보수적 기본값
                     "source": f"stealthmole:cl:{item.get('leaked_from', 'unknown')}",
-                    "first_seen": sm.to_iso_date(item.get("leaked_date")),
+                    "first_seen": first_seen,
                 })
         return out
 
@@ -101,6 +108,8 @@ class PartnerAdapter(BaseAdapter):
             for item in (data or {}).get("data", []):
                 machine = item.get("computername") or item.get("id", "UNKNOWN")
                 infection_date = sm.to_iso_date(item.get("leakeddate") or item.get("regdate"))
+                if self.as_of is not None and not observed_by(infection_date, self.as_of):
+                    continue
                 log = out.setdefault(machine, {
                     "log_id": f"CDS-{machine}",
                     "stealer_family": "Unknown",  # StealthMole CDS는 악성코드 계열을 안 줌

@@ -28,6 +28,7 @@ from threading import Lock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 
 from adapters import get_adapter                       # noqa: E402
+from report_dates import REPORT_DATE, observed_by      # noqa: E402
 from matcher import (build_domain_index, match_leaks, match_stealers,  # noqa: E402
                      detect_lookalikes, link_identities)
 from scoring import score_vendor, classify  # noqa: E402
@@ -191,15 +192,15 @@ def _build_response_impact(row):
     }
 
 
-TRUTH_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "synthetic", "ground_truth.json")
-
-
-def _load_truth(source):
+def _load_truth(source, base_dir=None):
     """합성 데이터의 정답셋. 분석 단계가 아니라 평가 단계에서만 읽는다."""
-    if source != "mock" or not os.path.exists(TRUTH_PATH):
+    if source != "mock":
         return None
-    with open(TRUTH_PATH, encoding="utf-8") as f:
-        return json.load(f)
+    directory = Path(base_dir) if base_dir is not None else Path(__file__).parent / "data" / "synthetic"
+    try:
+        return json.loads((directory / "ground_truth.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
 
 
 def _build_evaluation(campaigns, replay_data, stealers, truth):
@@ -293,10 +294,13 @@ def _build_rank_analytics(ranked):
 
 
 def run(source="mock", write=True, **kw):
+    if source == "partner":
+        kw["as_of"] = REPORT_DATE  # 동일 단말의 여러 관측이 하나로 합쳐지기 전에도 적용
     adapter = get_adapter(source, **kw)
     vendors = adapter.load_vendors()
-    leaks = adapter.load_leaks()
-    stealers = adapter.load_stealers()
+    leaks = [row for row in adapter.load_leaks() if observed_by(row["first_seen"])]
+    all_stealers = adapter.load_stealers()
+    stealers = [log for log in all_stealers if observed_by(log["infection_date"])]
 
     idx = build_domain_index(vendors)
     leaks_by_v = match_leaks(leaks, idx)
@@ -321,7 +325,7 @@ def run(source="mock", write=True, **kw):
     advisories = [build_advisory(r) for r in ranked
                   if r["counts"]["active_incidents"] > 0]
 
-    campaigns = correlation.detect_campaigns(stealers, vendors, as_of=replay.TODAY)
+    campaigns = correlation.detect_campaigns(stealers, vendors)
     graph = correlation.build_graph(vendors, ranked, campaigns)
     global_iocs = ioc.extract(stealers)
     mitre_summary = mitre.summarize(ranked)
@@ -331,7 +335,10 @@ def run(source="mock", write=True, **kw):
         row["evidence_ledger"] = _build_evidence_ledger(row)
         row["attack_path"] = _build_attack_path(row)
         row["response_impact"] = _build_response_impact(row)
-    eval_report = _build_evaluation(campaigns, replay_data, stealers, _load_truth(source))
+    truth = _load_truth(source, kw.get("base_dir"))
+    if truth is not None and len(stealers) != len(all_stealers):
+        truth["campaigns"] = evaluation.observed_campaign_truth(truth["campaigns"], stealers, all_stealers)
+    eval_report = _build_evaluation(campaigns, replay_data, stealers, truth)
     portfolio = _build_rank_analytics(ranked)
     spread_forecast = forecast.predict_next_targets(
         vendors, ranked, campaigns, leaks_by_v, stealers_by_v,
@@ -355,7 +362,7 @@ def run(source="mock", write=True, **kw):
         "meta": {
             "title": "방산 공급망 자격증명 노출 조기경보",
             "problem": "D4D T2 #12",
-            "generated_today": "2026-07-04",
+            "generated_today": REPORT_DATE.isoformat(),
             "source": source,
             "demo_claim": timing_summary,
             "data_scope": "합성/가공 데이터 기반 오프라인 재현 데모",

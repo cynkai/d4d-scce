@@ -36,6 +36,22 @@ def _jaccard(a, b):
     return len(a & b) / len(a | b) if (a | b) else 0.0
 
 
+def observed_campaign_truth(campaigns, observed_logs, all_logs):
+    """기준일 이후의 정답 로그를 제외하고, 그날 이미 두 업체에 걸친 캠페인만 평가한다."""
+    vendors = {log["log_id"]: log.get("vendor_id") for log in observed_logs}
+    future_ids = {log["log_id"] for log in all_logs} - vendors.keys()
+    eligible = []
+    for campaign in campaigns:
+        members = campaign["log_ids"]
+        if future_ids.isdisjoint(members):
+            eligible.append(campaign)
+            continue
+        members = [member for member in members if member not in future_ids]
+        if len({vendors[member] for member in members if vendors.get(member)}) >= 2:
+            eligible.append({**campaign, "log_ids": members})
+    return eligible
+
+
 def match_campaigns(detected, truth_campaigns, threshold=MATCH_JACCARD):
     """탐지 캠페인 ↔ 정답 캠페인 1:1 매칭(유사도 높은 쌍부터 탐욕적으로)."""
     pairs = sorted(((_jaccard(d.get("log_ids", []), t["log_ids"]), i, j)

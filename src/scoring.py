@@ -15,9 +15,9 @@
       ("우리가 탐지·판정한다"가 성립해야 심사에서 단순 뷰어로 안 보임.)
 """
 
-from datetime import date
+from report_dates import REPORT_DATE, observed_by, parse_day
 
-TODAY = date(2026, 7, 4)
+TODAY = REPORT_DATE
 
 # --- 카테고리 심각도 --------------------------------------------------------
 HIGH_CATEGORIES = {"vpn", "sso", "admin_panel", "cloud_console", "code_repo"}
@@ -51,13 +51,14 @@ ACTIVE_WINDOW_DAYS = 30
 
 
 def _age_days(iso_date: str) -> int:
-    y, m, d = map(int, iso_date.split("-"))
-    return (TODAY - date(y, m, d)).days
+    return (TODAY - parse_day(iso_date)).days
 
 
 def freshness(iso_date: str) -> float:
     """30일마다 반감. 2일 전≈0.95, 30일≈0.5, 1년≈0.0002."""
-    age = max(_age_days(iso_date), 0)
+    age = _age_days(iso_date)
+    if age < 0:
+        return 0.0
     return 0.5 ** (age / 30.0)
 
 
@@ -75,7 +76,7 @@ def detect_active_compromise(log: dict) -> dict:
             high_cats.add(c["category"])
             urls.append(c["url"])
     age = _age_days(log.get("infection_date", TODAY.isoformat()))
-    is_active = bool(vendor_id and high_cats and age <= ACTIVE_WINDOW_DAYS)
+    is_active = bool(vendor_id and high_cats and 0 <= age <= ACTIVE_WINDOW_DAYS)
     return {
         "is_active": is_active,
         "high_categories": sorted(high_cats),
@@ -97,6 +98,8 @@ def mission_multiplier(vendor: dict) -> float:
 
 def score_vendor(vendor: dict, leaks: list, stealers: list) -> dict:
     """한 업체의 위험점수 + 근거 분해를 계산."""
+    leaks = [row for row in leaks if observed_by(row["first_seen"], TODAY)]
+    stealers = [log for log in stealers if observed_by(log["infection_date"], TODAY)]
     # 1) 활성 침해 (지배 신호)
     active_score = 0.0
     active_incidents = []
