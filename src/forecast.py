@@ -13,14 +13,13 @@
 
 from datetime import date
 
-TODAY = date(2026, 7, 4)
+from report_dates import REPORT_DATE as TODAY, parse_day
 
 
 def _age(iso):
     try:
-        y, m, d = map(int, iso.split("-"))
-        return (TODAY - date(y, m, d)).days
-    except Exception:
+        return (TODAY - parse_day(iso)).days
+    except ValueError:
         return 9999
 
 
@@ -114,17 +113,16 @@ def predict_next_targets(vendors, ranked, campaigns, leaks_by_v, stealers_by_v,
             reasons.append(f"캠페인 주(主) 표적 계층({majority_tier}차)과 동일")
 
         # 4) 사전 노출: 유출 자격증명 존재 (사전 정찰/발판)
-        lk = leaks_by_v.get(vid, [])
-        recent_leak = any(_age(x.get("first_seen", "")) <= 60 for x in lk)
-        if recent_leak:
+        leak_ages = [_age(row.get("first_seen")) for row in leaks_by_v.get(vid, [])]
+        if any(0 <= age <= 60 for age in leak_ages):
             score += 10
             reasons.append("최근 60일 내 유출 자격증명 관측 — 사전 정찰 정황")
-        elif lk:
+        elif any(age >= 0 for age in leak_ages):
             score += 4
             reasons.append("과거 유출 자격증명 누적")
 
         # 5) 비활성 스틸러 발판 (아직 HIGH 아님이지만 단말 감염 존재)
-        if stealers_by_v.get(vid):
+        if any(_age(log.get("infection_date")) >= 0 for log in stealers_by_v.get(vid, [])):
             score += 8
             reasons.append("비활성 스틸러 감염 발판 존재")
 
