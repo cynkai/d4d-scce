@@ -32,7 +32,7 @@
     <button class="nav active" data-view="overview">
       <span class="ic">▚</span><span class="lb">개요</span></button>
     <button class="nav" data-view="siem">
-      <span class="ic">≣</span><span class="lb">SIEM</span><span class="nav-badge live-badge" id="nav-siem-badge">●</span></button>
+      <span class="ic">≣</span><span class="lb">SIEM</span><span class="nav-badge live-badge" id="nav-siem-badge" hidden>●</span></button>
     <button class="nav" data-view="triage">
       <span class="ic">◈</span><span class="lb">인시던트 대응</span><span class="nav-badge" id="nav-triage-badge"></span></button>
     <button class="nav" data-view="investigate">
@@ -167,17 +167,17 @@
       <div class="view-head">
         <div class="siem-title-wrap">
           <div class="eyebrow">SECURITY EVENT STREAM · COLLECT → DETECT</div>
-          <h2 class="view-title">SIEM · 보안 이벤트 스트림 <span class="live-dot" id="siem-live-dot">● LIVE</span></h2>
+          <h2 class="view-title">SIEM · 보안 이벤트 스트림 <span class="live-dot" id="siem-live-dot" hidden>● 재생 중</span></h2>
         </div>
         <div class="brief-actions">
-          <button class="btn2" id="siem-play">▶ 라이브 재생</button>
+          <button class="btn2" id="siem-play" disabled>▶ 이벤트 재생</button>
         </div>
       </div>
       <div class="siem-stats" id="siem-stats"></div>
       <div class="siem-toolbar">
         <div class="siem-filters" id="siem-sev-filters"></div>
         <div class="siem-filters" id="siem-src-filters"></div>
-        <input class="siem-search" id="siem-search" placeholder="검색 (업체·룰·메시지·C2…)">
+        <input class="siem-search" id="siem-search" aria-label="이벤트 검색" placeholder="검색 (업체·룰·메시지·C2…)">
       </div>
       <div class="panel">
         <div class="head"><h2>이벤트 로그</h2><span class="count" id="siem-count"></span>
@@ -263,7 +263,7 @@
   </div>
 </div>
 
-<script src="report_data.js?v=18"></script>
-<script src="app.js?v=21"></script>
+<script src="report_data.js?v=19"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>

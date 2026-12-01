@@ -1,3 +1,5 @@
+import pytest
+
 from siem import build_siem
 
 
@@ -62,3 +64,37 @@ def test_campaign_beacons_require_membership_and_qualification() -> None:
         "other-family": ("C2-BEACON", "medium"),
         "non-member": ("C2-BEACON", "medium"),
     }
+
+
+@pytest.mark.parametrize("days, expected", [
+    ([], None),
+    (["2025-03-12"], "2025-03-12"),
+    (["2025-03-12", "2025-03-12"], "2025-03-12"),
+    (["2026-08-19", "2024-02-03", "2025-03-12"], "2024-02-03 ~ 2026-08-19"),
+])
+def test_window_covers_emitted_dates(days: list[str], expected: str | None) -> None:
+    # Given: synthetic C2 observations arrive in input order, not date order.
+    stealers = [{"infection_date": day, "c2_host": "192.0.2.1"} for day in days]
+
+    # When: the event stream is built.
+    result = build_siem([], [], stealers, [])
+
+    # Then: the window describes the observed calendar days, including no events.
+    assert result["stats"]["window"] == expected
+
+
+def test_window_uses_emitted_sources_and_excludes_unemitted_inputs() -> None:
+    # Given: leak and campaign events bracket a stealer; older inputs emit nothing.
+    leaks = [{"vendor_id": "V1", "first_seen": "2024-01-02",
+              "domain": "vendor.example", "source": "synthetic"}]
+    stealers = [{"infection_date": "2020-01-01"},
+                {"infection_date": "2025-06-01", "c2_host": "192.0.2.1"}]
+    campaigns = [{"campaign_id": "CAMP-1", "log_ids": [],
+                  "detected_on": "2027-02-03", "c2_host": "192.0.2.1",
+                  "stealer_family": "RedLine"}]
+
+    # When: the mixed stream is built.
+    result = build_siem([], leaks, stealers, campaigns)
+
+    # Then: only emitted events determine the date bounds.
+    assert result["stats"]["window"] == "2024-01-02 ~ 2027-02-03"

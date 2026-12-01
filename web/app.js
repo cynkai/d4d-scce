@@ -777,6 +777,7 @@
   const VIEW_LABELS = { overview: "개요", siem: "SIEM", triage: "인시던트 대응", investigate: "조사", brief: "보고서·탐지룰" };
 
   function showView(name) {
+    if (name !== "siem" && siemState.timer !== null) siemRenderLog();
     document.querySelectorAll(".view").forEach(v => v.classList.add("hidden"));
     const v = $("#view-" + name); if (v) v.classList.remove("hidden");
     let activeBtn = null;
@@ -1375,12 +1376,9 @@ ${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
   }
 
   // ==========================================================================
-  //  SOC 워룸 — 멀티에이전트 심의
-  // ==========================================================================
   //  SIEM · 보안 이벤트 스트림
   // ==========================================================================
-  const siemState = { sev: "all", src: "all", q: "", timer: null, live: false };
-  const SEV_ORDER = { critical: 0, high: 1, medium: 2, low: 3 };
+  const siemState = { sev: "all", src: "all", q: "", timer: null };
   const SRC_KO = { stealer: "스틸러", cred_leak: "유출", c2: "C2", correlation: "상관", early_warning: "조기경보" };
 
   function siemFiltered() {
@@ -1390,7 +1388,7 @@ ${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
       if (siemState.src !== "all" && e.source !== siemState.src) return false;
       if (siemState.q) {
         const hay = (e.message + " " + (e.vendor || "") + " " + (e.rule || "")).toLowerCase();
-        if (!hay.includes(siemState.q.toLowerCase())) return false;
+        if (!hay.includes(siemState.q)) return false;
       }
       return true;
     });
@@ -1405,6 +1403,33 @@ ${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
       <span class="s-msg">${esc(e.message)}${mit}</span></div>`;
   }
 
+  function siemSetFilter(key, value) {
+    if (siemState[key] === value) return;
+    siemState[key] = value;
+    siemRenderLog(siemState.timer !== null);
+  }
+
+  function siemFilterButtons(container, key, values, labels) {
+    values.forEach(value => {
+      const button = el("button", "sfilter");
+      button.type = "button";
+      button.dataset[key] = value;
+      button.textContent = labels[value] || value;
+      button.classList.toggle("on", value === siemState[key]);
+      button.setAttribute("aria-pressed", String(value === siemState[key]));
+      button.addEventListener("click", () => {
+        if (value === siemState[key]) return;
+        const previous = container.querySelector(".on");
+        previous.classList.remove("on");
+        previous.setAttribute("aria-pressed", "false");
+        button.classList.add("on");
+        button.setAttribute("aria-pressed", "true");
+        siemSetFilter(key, value);
+      });
+      container.appendChild(button);
+    });
+  }
+
   function renderSiem() {
     const s = REPORT.siem;
     if (!s) { $("#siem-log").innerHTML = `<div class="detail-empty">SIEM 데이터 없음</div>`; return; }
@@ -1415,63 +1440,45 @@ ${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
       <div class="ss high"><div class="l">High</div><div class="v">${st.by_severity.high}</div></div>
       <div class="ss"><div class="l">Medium</div><div class="v">${st.by_severity.medium}</div></div>
       <div class="ss"><div class="l">탐지 룰 발화</div><div class="v">${st.rules_fired.length}</div></div>`;
-    $("#siem-window").textContent = st.window;
-
     // 필터 칩 (최초 1회)
     if (!$("#siem-sev-filters").dataset.built) {
-      const sevs = ["all", "critical", "high", "medium"];
-      $("#siem-sev-filters").innerHTML = sevs.map(v =>
-        `<span class="sfilter${v === "all" ? " on" : ""}" data-sev="${v}">${v === "all" ? "전체" : v}</span>`).join("");
-      const srcs = ["all"].concat(Object.keys(st.by_source));
-      $("#siem-src-filters").innerHTML = srcs.map(v =>
-        `<span class="sfilter${v === "all" ? " on" : ""}" data-src="${v}">${v === "all" ? "모든소스" : (SRC_KO[v] || v)}</span>`).join("");
-      $("#siem-sev-filters").addEventListener("click", e => {
-        const c = e.target.closest("[data-sev]"); if (!c) return;
-        siemState.sev = c.dataset.sev;
-        $("#siem-sev-filters").querySelectorAll(".sfilter").forEach(x => x.classList.toggle("on", x === c));
-        siemRenderLog();
-      });
-      $("#siem-src-filters").addEventListener("click", e => {
-        const c = e.target.closest("[data-src]"); if (!c) return;
-        siemState.src = c.dataset.src;
-        $("#siem-src-filters").querySelectorAll(".sfilter").forEach(x => x.classList.toggle("on", x === c));
-        siemRenderLog();
-      });
-      $("#siem-search").addEventListener("input", e => { siemState.q = e.target.value; siemRenderLog(); });
-      $("#siem-play").addEventListener("click", siemToggleLive);
+      siemFilterButtons($("#siem-sev-filters"), "sev", ["all", ...Object.keys(st.by_severity)], {all: "전체"});
+      siemFilterButtons($("#siem-src-filters"), "src", ["all", ...Object.keys(st.by_source)], {all: "모든소스", ...SRC_KO});
+      $("#siem-search").addEventListener("input", e => siemSetFilter("q", e.target.value.trim().toLowerCase()));
+      $("#siem-play").addEventListener("click", () => siemRenderLog(siemState.timer === null));
       $("#siem-sev-filters").dataset.built = "1";
     }
-    siemRenderLog();
+    if (siemState.timer === null) siemRenderLog();
   }
 
-  function siemRenderLog() {
-    if (siemState.live) return; // 라이브 중엔 정적 렌더 건너뜀
-    const rows = siemFiltered().slice().reverse(); // 최신 위로
-    $("#siem-count").textContent = `${rows.length}건`;
-    $("#siem-log").innerHTML = rows.map(e => slogHtml(e, false)).join("") ||
-      `<div class="detail-empty">조건에 맞는 이벤트 없음</div>`;
-  }
+  function siemRenderLog(play = false) {
+    clearInterval(siemState.timer);
+    siemState.timer = null;
+    const rows = siemFiltered(); // 시간순, 동일 시각에는 보고서의 이벤트 순서 유지
+    const playing = play && rows.length > 0;
+    const list = $("#siem-log"), count = $("#siem-count"), button = $("#siem-play");
+    button.disabled = rows.length === 0;
+    button.textContent = playing ? "■ 재생 중지" : "▶ 이벤트 재생";
+    $("#siem-live-dot").hidden = !playing;
+    $("#nav-siem-badge").hidden = !playing;
+    const firstDay = rows[0]?.ts.slice(0, 10), lastDay = rows.at(-1)?.ts.slice(0, 10);
+    $("#siem-window").textContent = firstDay === lastDay ? (firstDay || "") : `${firstDay} ~ ${lastDay}`;
 
-  function siemToggleLive() {
-    if (siemState.live) { siemStopLive(); return; }
-    siemState.live = true;
-    $("#siem-play").textContent = "⏸ 정지";
-    $("#siem-live-dot").classList.remove("off");
-    const rows = siemFiltered(); // 오래된→최신
-    $("#siem-log").innerHTML = "";
+    if (!playing) {
+      count.textContent = `${rows.length}건`;
+      list.innerHTML = rows.reverse().map(e => slogHtml(e, false)).join("") ||
+        '<div class="detail-empty">조건에 맞는 이벤트 없음</div>';
+      return;
+    }
+    list.replaceChildren();
     let i = 0;
+    count.textContent = `0 / ${rows.length}건 재생`;
     siemState.timer = setInterval(() => {
-      if (i >= rows.length) { siemStopLive(); return; }
-      $("#siem-log").insertAdjacentHTML("afterbegin", slogHtml(rows[i], true)); // 최신을 위로 prepend
-      $("#siem-count").textContent = `${i + 1}건 수신`;
+      list.insertAdjacentHTML("afterbegin", slogHtml(rows[i], true));
       i++;
+      count.textContent = `${i} / ${rows.length}건 재생`;
+      if (i === rows.length) siemRenderLog();
     }, 180);
-  }
-  function siemStopLive() {
-    siemState.live = false;
-    if (siemState.timer) { clearInterval(siemState.timer); siemState.timer = null; }
-    $("#siem-play").textContent = "▶ 라이브 재생";
-    siemRenderLog();
   }
 
   // ---- boot ----------------------------------------------------------------
