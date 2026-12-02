@@ -54,13 +54,29 @@
 
   function isReport(report) {
     const meta = report?.meta;
-    return typeof meta?.source === "string" && meta.source.trim() !== "" &&
-      typeof meta.generated_today === "string" && /^\d{4}-\d{2}-\d{2}$/.test(meta.generated_today) &&
-      report.kpis && typeof report.kpis === "object" && !Array.isArray(report.kpis) &&
-      Array.isArray(report.ranked_vendors) && report.ranked_vendors.every(vendor =>
-        typeof vendor?.status === "string" && typeof vendor.vendor_id === "string" &&
-        typeof vendor.name === "string" && Number.isFinite(vendor.risk_score) &&
-        Number.isFinite(vendor.confidence?.score) && vendor.breakdown && vendor.counts);
+    const hasText = value => typeof value === "string" && value.trim() !== "";
+    const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+    if (!hasText(meta?.source) || !hasText(meta.generated_today) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(meta.generated_today)) return false;
+    const day = new Date(meta.generated_today + "T00:00:00Z");
+    if (Number.isNaN(day.getTime()) || day.getUTCFullYear() === 0 ||
+        day.toISOString().slice(0, 10) !== meta.generated_today) return false;
+    if (!isObject(report.kpis) || !Array.isArray(report.ranked_vendors)) return false;
+
+    const vendorIds = new Set();
+    for (const vendor of report.ranked_vendors) {
+      if (!hasText(vendor?.vendor_id) || vendorIds.has(vendor.vendor_id) ||
+          !hasText(vendor.name) || !hasText(vendor.status) || !Number.isFinite(vendor.risk_score) ||
+          !Number.isFinite(vendor.confidence?.score) || !isObject(vendor.breakdown) || !isObject(vendor.counts)) {
+        return false;
+      }
+      vendorIds.add(vendor.vendor_id);
+    }
+    const { advisories = [] } = report;
+    if (!Array.isArray(advisories)) return false;
+    // 통보문은 순위표에 있는 협력사당 최대 하나다.
+    return advisories.every(advisory => hasText(advisory?.title) && hasText(advisory.notice_draft) &&
+      vendorIds.delete(advisory.vendor_id));
   }
 
   async function loadReport() {
