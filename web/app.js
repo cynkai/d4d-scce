@@ -446,14 +446,13 @@
       const ah = el("div", "ah");
       ah.innerHTML = `<span class="t">${esc(adv.title)}</span>`;
       const btn = el("button", "btn", "통보문 복사");
-      btn.addEventListener("click", () => {
-        navigator.clipboard && navigator.clipboard.writeText(adv.notice_draft);
-        btn.textContent = "복사됨 ✓";
-        setTimeout(() => (btn.textContent = "통보문 복사"), 1500);
-      });
+      btn.addEventListener("click", () => copyText(adv.notice_draft, "통보문 복사됨",
+        "통보문 본문을 선택해 복사하세요."));
       ah.appendChild(btn);
       box.appendChild(ah);
-      box.appendChild(el("pre", null, esc(adv.notice_draft)));
+      const draft = el("pre");
+      draft.textContent = adv.notice_draft;
+      box.appendChild(draft);
       b.appendChild(box);
     }
     retrigger(b);
@@ -781,6 +780,7 @@
   function toast(msg) {
     if (!_toastEl) {
       _toastEl = el("div");
+      _toastEl.setAttribute("role", "status");
       _toastEl.style.cssText = "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);" +
         "background:#141E27;border:1px solid #1F2A34;color:#EAF1F7;font-family:var(--font-mono);" +
         "font-size:12px;padding:10px 16px;border-radius:8px;z-index:99;box-shadow:0 10px 30px rgba(0,0,0,.5);" +
@@ -980,7 +980,10 @@
   }
 
   function saveTriageState() {
-    try { sessionStorage.setItem(TRIAGE_KEY, JSON.stringify(triageStore)); } catch (e) {}
+    try {
+      sessionStorage.setItem(TRIAGE_KEY, JSON.stringify(triageStore));
+      return true;
+    } catch { return false; }
   }
 
   function migrateMockTriage() {
@@ -1036,7 +1039,7 @@
   function incState(key) { return triageStore.entries[key]; }
   function setIncState(key, patch) {
     Object.assign(incState(key), patch);
-    saveTriageState();
+    return saveTriageState();
   }
 
   const CAT_KO2 = { vpn: "VPN", sso: "SSO", admin_panel: "ERP/관리자", cloud_console: "클라우드콘솔",
@@ -1081,7 +1084,10 @@
           <div class="inc-desc">${esc(i.stealer)} 감염(${esc(i.machine)}, ${i.age}일 전) ·
             내부망 유출: <code>${esc(catTxt)}</code></div>
           <div class="inc-tags">${campLine}
-            <span class="assignee">담당: <b>${esc(st.assignee || "미지정")}</b></span></div>
+            <span class="assignee">담당: <b>${esc(st.assignee || "미지정")}</b></span>
+            <label class="dispatch-record" title="별도 채널로 통보문을 보낸 뒤 체크하세요."><input type="checkbox" data-a="dispatch"
+              ${st.dispatched ? "checked" : ""} ${!i.advisory && !st.dispatched ? "disabled" : ""}>수동 발송 기록</label>
+          </div>
         </div>
         <div class="inc-side">
           <div class="sla">
@@ -1092,12 +1098,18 @@
           <div class="inc-actions">
             <button class="act" data-a="ack" ${st.status !== "NEW" ? "disabled" : ""}>접수</button>
             <button class="act" data-a="assign">담당지정</button>
-            <button class="act" data-a="dispatch" ${!i.advisory || st.dispatched ? "disabled" : ""}>${st.dispatched ? "발송됨✓" : "통보문 발송"}</button>
+            <button class="act" data-a="notice" ${i.advisory ? "" : "disabled"}>통보문 보기</button>
             <button class="act go" data-a="contain" ${done ? "disabled" : ""}>조치완료</button>
             <button class="act danger" data-a="escalate">에스컬레이션</button>
           </div>
         </div>`;
       node.querySelector(".clock").dataset.clock = i.key;
+      const dispatchRecord = node.querySelector('[data-a="dispatch"]');
+      dispatchRecord.addEventListener("change", () => {
+        const saved = setIncState(i.key, { dispatched: dispatchRecord.checked });
+        dispatchRecord.disabled = !i.advisory && !dispatchRecord.checked;
+        if (!saved) toast("이 탭에 발송 기록을 저장할 수 없습니다. 새로고침하면 변경 내용이 사라질 수 있습니다.");
+      });
       node.querySelector(".inc-actions").dataset.id = i.id;
       node.querySelector(".inc-actions").addEventListener("click", (e) => {
         const b = e.target.closest("button"); if (!b) return;
@@ -1109,13 +1121,20 @@
   }
 
   function triageAction(i, a) {
+    if (a === "notice") {
+      showView("overview");
+      selectVendor(i.vendor_id);
+      const copy = $("#detail-body .advisory .btn");
+      copy.scrollIntoView({ block: "center" });
+      copy.focus({ preventScroll: true });
+      return;
+    }
     if (a === "ack") { setIncState(i.key, { status: "INVESTIGATING" }); toast(`${i.vendor} 인시던트 접수 → 조사중`); }
     else if (a === "assign") {
       const cur = incState(i.key).assignee;
       const next = ANALYSTS[(ANALYSTS.indexOf(cur) + 1) % ANALYSTS.length];
       setIncState(i.key, { assignee: next }); toast(`담당 배정: ${next}`);
     }
-    else if (a === "dispatch") { setIncState(i.key, { dispatched: true }); toast(`${i.vendor} 통보문 발송 완료`); }
     else if (a === "contain") { setIncState(i.key, { status: "CONTAINED" }); toast(`${i.vendor} 조치완료 처리`); }
     else if (a === "escalate") { setIncState(i.key, { status: "ESCALATED" }); toast(`${i.vendor} 상위기관 에스컬레이션`); }
     renderTriage();
