@@ -8,7 +8,7 @@ FastAPI 백엔드 — report API + 정적 대시보드 서빙.
   GET /api/report           전체 리포트 JSON
   GET /api/vendor/{vid}     업체 드릴다운
   GET /api/advisory/{vid}   통보문
-  POST /api/refresh         파이프라인 재실행(데이터 갱신)
+  POST /api/refresh         합성 데모 갱신 (저장된 파트너 보고서 보존)
 
 실행:
   uvicorn api.server:app --reload   (프로젝트 루트에서)
@@ -18,6 +18,7 @@ FastAPI 백엔드 — report API + 정적 대시보드 서빙.
 import json
 import logging
 import os
+from pathlib import Path
 import sys
 
 from fastapi import FastAPI, HTTPException
@@ -73,7 +74,13 @@ def advisory(vid: str):
 @app.post("/api/refresh")
 def refresh():
     import pipeline
-    pipeline.run("mock")
+    try:
+        pipeline.refresh_demo(Path(DATA).parent, Path(WEB))
+    except pipeline.DemoRefreshConflict as error:
+        raise HTTPException(409, str(error)) from error
+    except pipeline.DemoRefreshUnavailable as error:
+        logger.warning("합성 데모 갱신 실패", exc_info=True)
+        raise HTTPException(503, str(error)) from error
     return JSONResponse({"status": "ok", "message": "파이프라인 재실행 완료"})
 
 
