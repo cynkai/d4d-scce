@@ -44,6 +44,8 @@ jobs:
         run: python scripts/verify_siem_playback.py
       - name: Campaign links and triage regression
         run: python scripts/verify_campaign_links.py
+      - name: Triage persistence across report sources
+        run: python scripts/verify_triage_sources.py
       - name: STIX export regression
         run: python scripts/verify_stix_export.py
       - name: Report source disclosure regression

@@ -158,6 +158,50 @@ def legacy_state(page: Page, _root: Path) -> None:
         expect(page.locator("#nav-triage-badge")).to_have_text("3")
 
 
+def vendor_keyed_legacy_state(page: Page, bundle: Path) -> None:
+    snapshot = bundle / "web/report_data.js"
+    script = snapshot.read_text(encoding="utf-8").strip()
+    report = json.loads(script.removeprefix("window.__REPORT__ = ").removesuffix(";"))
+    vendors = {v["vendor_id"]: v for v in report["ranked_vendors"]}
+    first = vendors["V007"]["active_incidents"][0]
+    first["log_id"] = "C00001"
+    vendors["V003"]["active_incidents"] = [first.copy()]
+    vendors["V006"]["active_incidents"] = [
+        dict(first, log_id=log_id, infection_date=day) for log_id, day in (
+            ("C00003", "2026-07-02"), ("C00003", "2026-07-03"),
+            ("CDS-fixture", "2026-07-02"), ("custom-log", "2026-07-02"),
+        )
+    ]
+    pairs = [["V007", "C00001"], ["V006", "C00003"], ["V006", "CDS-fixture"], ["V006", "custom-log"]]
+    page.evaluate("""pairs => {
+        const prior = {status: 'CONTAINED', assignee: '이대응', dispatched: true, deadline: 1};
+        const entries = Object.fromEntries(pairs.map(pair => [JSON.stringify(pair), prior]));
+        sessionStorage.setItem('scce_triage', JSON.stringify({version: 2, entries}));
+    }""", pairs)
+
+    def reload_report(source: str) -> None:
+        report["meta"]["source"] = source
+        snapshot.write_text("window.__REPORT__ = " + json.dumps(report) + ";", encoding="utf-8")
+        page.reload()
+        expect(page.locator("#tag-source")).to_have_text(f"SOURCE: {source.upper()} · OFFLINE")
+        page.locator('[data-view="triage"]').click()
+
+    cards = page.locator("#triage-list .inc")
+    reload_report("partner")
+    expect(cards.locator(".st-pill")).to_have_text(["신규"] * 6)
+    reload_report("mock")
+    migrated = cards.filter(has_text="태성회로").filter(has_text="C00001")
+    expect(migrated.locator(".st-pill")).to_have_text("조치완료")
+    expect(migrated.locator(".assignee")).to_contain_text("이대응")
+    expect(migrated.locator('[data-a="dispatch"]')).to_be_disabled()
+    expect(cards.filter(has_text="세종전술통신").locator(".st-pill")).to_have_text("신규")
+    expect(cards.filter(has_text="동방센서텍").locator(".st-pill")).to_have_text(["신규"] * 4)
+    first["infection_date"] = "2026-07-01"
+    reload_report("mock")
+    expect(migrated.locator(".st-pill")).to_have_text("신규")
+    expect(migrated.locator(".assignee")).to_contain_text("미지정")
+
+
 def main() -> None:
     root = Path(__file__).resolve().parents[1]
     with TemporaryDirectory(prefix="scce-campaign-") as temporary, sync_playwright() as playwright:
@@ -169,7 +213,8 @@ def main() -> None:
             for scenario, bundle in (
                 (vendor_campaigns, root), (noncritical_pivots, root),
                 (incident_attribution, fixture), (shared_log_state, fixture),
-                (legacy_state, legacy_fixture), (sla_deadline, root),
+                (legacy_state, legacy_fixture), (vendor_keyed_legacy_state, legacy_fixture),
+                (sla_deadline, root),
             ):
                 with browser.new_context(offline=True) as context:
                     page = context.new_page()

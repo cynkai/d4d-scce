@@ -945,24 +945,48 @@
   const ANALYSTS = ["김분석", "이대응", "박관제"];
   const SLA_MIN = 15;                          // CRITICAL 초동 대응 목표(분)
   let incidents = [];
-  let triageState = null;
+  let triageStore;
 
-  function saveTriageState(s) {
-    triageState = s;
-    try { sessionStorage.setItem(TRIAGE_KEY, JSON.stringify({ version: 2, entries: s })); } catch (e) {}
+  function readTriageStore() {
+    const store = { version: 3, entries: {} };
+    let saved;
+    try { saved = JSON.parse(sessionStorage.getItem(TRIAGE_KEY)); } catch { return store; }
+    const isMap = value => value !== null && typeof value === "object" && !Array.isArray(value);
+    if (!isMap(saved)) return store;
+    if (saved.version === 3 && isMap(saved.entries)) {
+      store.entries = saved.entries;
+      saved = saved.legacy;
+      if (!isMap(saved)) return store;
+    }
+    if ((saved.version === 1 || saved.version === 2) && isMap(saved.entries)) store.legacy = saved;
+    else if (!Object.hasOwn(saved, "version")) store.legacy = { version: 1, entries: saved };
+    return store;
+  }
+
+  function saveTriageState() {
+    try { sessionStorage.setItem(TRIAGE_KEY, JSON.stringify(triageStore)); } catch (e) {}
+  }
+
+  function migrateMockTriage() {
+    const old = triageStore.legacy;
+    if (!old?.entries || REPORT.meta.source !== "mock") return;
+    // 이전 세션에는 출처·감염일이 없다. 합성 생성기의 ID가 한 건을 가리킬 때만 복원한다.
+    const matches = new Map();
+    for (const i of incidents) {
+      if (!/^[CSD]\d{5}$/.test(i.id)) continue;
+      const key = old.version === 2 ? JSON.stringify([i.vendor_id, i.id]) : i.id;
+      if (Object.hasOwn(old.entries, key)) matches.set(key, matches.has(key) ? null : i);
+    }
+    for (const [key, incident] of matches) {
+      if (incident) triageStore.entries[incident.key] ??= old.entries[key];
+      delete old.entries[key];
+    }
+    if (!Object.keys(old.entries).length) delete triageStore.legacy;
   }
 
   function buildIncidents() {
-    let stored = { version: 2, entries: triageState };
-    if (triageState === null) {
-      try { stored = JSON.parse(sessionStorage.getItem(TRIAGE_KEY) || "{}"); } catch (e) {}
-    }
-    const validStored = stored && typeof stored === "object" && !Array.isArray(stored);
-    const state = validStored && stored.version === 2 && stored.entries &&
-      typeof stored.entries === "object" && !Array.isArray(stored.entries) ? stored.entries : {};
-    const legacyState = validStored && typeof stored.version !== "number" ? stored : {};
+    triageStore = readTriageStore();
     const now = Date.now();
-    const logOwners = new Map();
     incidents = [];
     REPORT.ranked_vendors.forEach(v => {
       (v.active_incidents || []).forEach(inc => {
@@ -971,9 +995,7 @@
           (c.affected_vendors || []).some(a => a.vendor_id === v.vendor_id));
         const adv = (REPORT.advisories || []).find(a => a.vendor_id === v.vendor_id);
         const id = inc.log_id;
-        const key = JSON.stringify([v.vendor_id, id]);
-        if (!logOwners.has(id)) logOwners.set(id, new Set());
-        logOwners.get(id).add(v.vendor_id);
+        const key = JSON.stringify([REPORT.meta.source, v.vendor_id, id, inc.machine_id, inc.infection_date]);
         incidents.push({
           id, key, vendor: v.name, vendor_id: v.vendor_id, criticality: v.criticality, tier: v.tier,
           stealer: inc.stealer_family, machine: inc.machine_id, infection_date: inc.infection_date,
@@ -985,19 +1007,20 @@
     });
     // 위험 높은 순
     incidents.sort((a, b) => b.risk - a.risk);
-    const activeState = {};
+    migrateMockTriage();
     incidents.forEach(i => {
-      const prior = state[i.key] || (logOwners.get(i.id).size === 1 &&
-        Object.hasOwn(legacyState, i.id) ? legacyState[i.id] : null);
-      activeState[i.key] = prior && Object.hasOwn(ST_KO, prior.status) && Number.isFinite(prior.deadline)
-        ? prior : { status: "NEW", assignee: null, deadline: now + SLA_MIN * 60000, dispatched: false };
+      const prior = triageStore.entries[i.key];
+      if (!prior || !Object.hasOwn(ST_KO, prior.status) || !Number.isFinite(prior.deadline)) {
+        triageStore.entries[i.key] = { status: "NEW", assignee: null, deadline: now + SLA_MIN * 60000, dispatched: false };
+      }
     });
-    saveTriageState(activeState);
+    saveTriageState();
   }
 
-  function incState(key) { return triageState[key]; }
+  function incState(key) { return triageStore.entries[key]; }
   function setIncState(key, patch) {
-    triageState[key] = Object.assign(triageState[key] || {}, patch); saveTriageState(triageState);
+    Object.assign(incState(key), patch);
+    saveTriageState();
   }
 
   const CAT_KO2 = { vpn: "VPN", sso: "SSO", admin_panel: "ERP/관리자", cloud_console: "클라우드콘솔",
@@ -1011,7 +1034,7 @@
   }
 
   function renderTriage() {
-    const state = triageState;
+    const state = triageStore.entries;
     // stats
     const cnt = { NEW: 0, INVESTIGATING: 0, CONTAINED: 0, ESCALATED: 0 };
     incidents.forEach(i => { cnt[state[i.key].status]++; });
@@ -1088,7 +1111,7 @@
     const now = Date.now();
     let breaches = 0;
     document.querySelectorAll("#triage-list [data-clock]").forEach(elc => {
-      const st = triageState[elc.dataset.clock]; if (!st) return;
+      const st = incState(elc.dataset.clock); if (!st) return;
       if (st.status === "CONTAINED") { elc.textContent = "완료 ✓"; elc.className = "clock done"; return; }
       if (st.status === "ESCALATED") { elc.textContent = "이관됨"; elc.className = "clock warn"; return; }
       const left = st.deadline - now;
