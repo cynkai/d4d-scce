@@ -41,6 +41,17 @@
 
   let REPORT = null;
 
+  function reportScope(meta) {
+    const mockScope = "합성/가공 데이터 기반 오프라인 재현 데모";
+    const scope = typeof meta.data_scope === "string" ? meta.data_scope.trim() : "";
+    let source = meta.source;
+    if (source === "mock") source = mockScope;
+    else if (source === "partner") source = "파트너 관측 데이터";
+    // 이전 보고서는 모든 출처에 동일한 합성 데모 문구를 기록했다.
+    if (!scope || scope === mockScope || scope === source) return source;
+    return `${source} · ${scope}`;
+  }
+
   function isReport(report) {
     const meta = report?.meta;
     return typeof meta?.source === "string" && meta.source.trim() !== "" &&
@@ -100,14 +111,16 @@
     </svg>`;
   }
 
-  function renderKpis(k) {
+  function renderKpis(R) {
+    const k = R.kpis;
+    const evaluationScope = R.meta.source === "mock" ? " · 합성 시나리오 1개 기준" : "";
     const tiles = [
       { label: "CRITICAL", val: k.critical_count, note: "즉시 조치 협력사", cls: "alert" },
       { label: "활성 침해", val: k.active_compromises, note: "VPN·SSO·코드저장소 등 HIGH 크리덴셜", cls: "alert" },
       { label: "캠페인 탐지", val: k.campaigns_detected, note: "동일 스틸러+C2 공급망 확산", cls: "warn" },
       { label: "매칭 유출", val: k.matched_exposed_credentials ?? k.exposed_credentials, note: `협력사 도메인 기준 / 전체 ${k.total_observed_credentials ?? "—"}`, cls: "warn" },
       { label: "캠페인 정밀도", val: k.campaign_precision_pct ?? "자료 없음", unit: k.campaign_precision_pct != null ? "%" : "",
-        note: k.campaign_recall_pct != null ? `재현율 ${k.campaign_recall_pct}% · 합성 시나리오 1개 기준` : "재현율 자료 없음", cls: "" },
+        note: k.campaign_recall_pct != null ? `재현율 ${k.campaign_recall_pct}%${evaluationScope}` : "재현율 자료 없음", cls: "" },
     ];
     const box = $("#kpis"); box.innerHTML = "";
     tiles.forEach((t, i) => {
@@ -131,7 +144,7 @@
       : "유출 자격증명과 스틸러 감염기기 상관 기반 조기경보";
     const c = $("#mission-claim"), s = $("#mission-scope"), sub = $("#mission-sub");
     if (c) c.textContent = claim;
-    if (s) s.textContent = R.meta.data_scope || "합성/가공 데이터 · 오프라인 재현";
+    if (s) s.textContent = reportScope(R.meta);
     $("#demo-flow-lead").textContent = "탐지 시점 · " + timing;
 
     const hero = $("#ms-hero");
@@ -1306,7 +1319,7 @@
         <span class="b-class">CONFIDENTIAL · 방산 공급망 위협 인텔</span>
         <h1>${esc(R.meta.title)} — 위협 인텔리전스 브리프</h1>
         <div class="b-meta">문서번호 SCCE-INT-${(rp.early_warning_day || "").replace(/-/g,"")} ·
-          기준일 ${esc(R.meta.generated_today)} · 분류: 대외비 · 출처: 합성/공개(가공)</div>
+          기준일 ${esc(R.meta.generated_today)} · 분류: 대외비 · 출처: ${esc(reportScope(R.meta))}</div>
 
         <h3>1. 핵심 요약 (Executive Summary)</h3>
         <p>${summary}</p>
@@ -1314,7 +1327,7 @@
         <h3>2. 위협 평가</h3>
         <p>${primary ? esc(primary.note) + " " : ""}${timing}</p>
 
-        <h3>3. 성능 검증 (합성 정답셋 · 나이브 베이스라인 대조)</h3>
+        <h3>3. 성능 검증${R.meta.source === "mock" && R.evaluation ? " (합성 정답셋 · 나이브 베이스라인 대조)" : ""}</h3>
         ${R.evaluation ? `<div class="eval-grid">
           <div><span>Campaign Recall</span><b>${evaluatedPercent(cd.recall)}</b><small>${cd.true_positive ?? "-"}/${cd.ground_truth ?? "-"} 정답 캠페인 탐지</small></div>
           <div><span>Campaign Precision</span><b>${evaluatedPercent(cd.precision)}</b><small>${cd.true_positive ?? "-"}/${cd.detected ?? "-"} 탐지 중 정답 일치</small></div>
@@ -1327,7 +1340,7 @@
         ${ac.naive_baseline ? `<p style="margin-top:10px">
           기준 규칙은 회사 도메인 감염을 모두 활성 침해로 판정한다. 기준 규칙 정밀도 <b>${evaluatedPercent(ac.naive_baseline.precision)}</b>.<br>
           오탐 비교 <b>${falsePositiveComparison(ac)}</b>.</p>` : ""}
-        ${R.evaluation ? `<p>활성 침해 정답은 판정 규칙과 같은 기준(최근 30일 + HIGH 크리덴셜)으로 생성한다.
+        ${R.meta.source === "mock" && R.evaluation ? `<p>활성 침해 정답은 판정 규칙과 같은 기준(최근 30일 + HIGH 크리덴셜)으로 생성한다.
           이 수치는 합성 자료에서 규칙이 의도대로 작동하는지 보여준다. 캠페인은 구성 로그의 Jaccard 유사도 0.5 이상을
           기준으로 채점한다. 무작위 시나리오 200개의 결과는 docs/EVALUATION.md에 있다.</p>` : ""}
 
@@ -1351,8 +1364,8 @@
           <li>식별된 C2(${primary ? esc(primary.c2_host) : "-"}) 경계 차단 및 소급 접근로그 조사.</li>
           <li>1·2차 협력사 전수 대상 자격증명 노출 모니터링 상시화(조기경보 유지).</li>
         </ul>
-        <p style="color:var(--ink-faint);font-size:11px;margin-top:20px">
-          ※ 본 브리프의 모든 개체(협력사·행위자·C2)는 합성/가공 데이터이며 실제와 무관하다.</p>
+        ${R.meta.source === "mock" ? `<p style="color:var(--ink-faint);font-size:11px;margin-top:20px">
+          ※ 본 브리프의 모든 개체(협력사·행위자·C2)는 합성/가공 데이터이며 실제와 무관하다.</p>` : ""}
       </div>`;
     $("#brief-body").innerHTML = html;
     retrigger($("#brief-body"));
@@ -1362,6 +1375,15 @@
     // 복사용 텍스트(마크다운 유사)
     const t = $("#brief-body").innerText || "";
     return t.replace(/\n{3,}/g, "\n\n");
+  }
+
+  async function copyText(text, successMessage, manualInstructions) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(successMessage);
+    } catch {
+      toast("자동 복사를 사용할 수 없습니다. " + manualInstructions);
+    }
   }
 
   // ==========================================================================
@@ -1464,14 +1486,8 @@ ${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
         }
         if (content) toast(kind.toUpperCase() + " 형식 생성");
       }));
-    copy.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(preview.textContent);
-        toast("클립보드에 복사됨");
-      } catch {
-        toast("자동 복사를 사용할 수 없습니다. 미리보기에서 텍스트를 선택해 복사하세요.");
-      }
-    });
+    copy.addEventListener("click", () => copyText(preview.textContent, "클립보드에 복사됨",
+      "미리보기에서 텍스트를 선택해 복사하세요."));
   }
 
   // ==========================================================================
@@ -1615,7 +1631,7 @@ ${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
     sourceTag.title = `${delivery} · 자료 기준일 ${R.meta.generated_today}`;
     $("#view-overview").hidden = false;
 
-    renderKpis(R.kpis);
+    renderKpis(R);
     renderMission(R);
     initRankToolbar();
     applyRankFilter();
@@ -1636,7 +1652,8 @@ ${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
         : `<p style="color:var(--ink-faint)">캠페인 탐지일과 핵심 협력사 침해 관측일을 함께 확인할 수 없습니다.</p>`;
     }
     $("#foot").innerHTML =
-      `SCCE · ${esc(R.meta.problem)} · 합성/공개 데이터 기반 · 회사명·도메인·행위자·C2 전부 가공(fictional) · ` +
+      `SCCE · ${esc(R.meta.problem)} · ${esc(reportScope(R.meta))} · ` +
+      (R.meta.source === "mock" ? "회사명·도메인·행위자·C2 전부 가공(fictional) · " : "") +
       `기준일 ${esc(R.meta.generated_today)}<br>` +
       `<span style="color:var(--ink-faint)">⚠ 관측범위 고지 — SCCE는 다크웹·인포스틸러 채널에 노출된 신호만 봅니다. ` +
       `"NO SIGNAL"은 안전 확인이 아니라 관측된 증거가 없다는 뜻이며, 회사가 공개했는지 여부와 무관하게 ` +
@@ -1662,9 +1679,8 @@ ${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
     views.investigate = renderInvestigate;
     views.brief = () => { renderBrief(); renderIocView(); };
 
-    $("#brief-copy").addEventListener("click", () => {
-      navigator.clipboard && navigator.clipboard.writeText(briefPlainText()); toast("브리프 복사됨");
-    });
+    $("#brief-copy").addEventListener("click", () => copyText(briefPlainText(), "브리프 복사됨",
+      "브리프 본문을 선택해 복사하세요."));
     $("#brief-print").addEventListener("click", () => window.print());
     initIocExports();
     setInterval(updateSlaClocks, 1000);
