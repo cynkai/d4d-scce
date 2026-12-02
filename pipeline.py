@@ -16,14 +16,16 @@
 """
 
 import argparse
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 from statistics import median
 import sys
 from tempfile import TemporaryDirectory
-from threading import Lock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 
@@ -36,11 +38,70 @@ from recommender import build_advisory                 # noqa: E402
 import mitre, ioc, correlation, enrich, replay, siem, forecast, evaluation  # noqa: E402
 
 
-_report_write_lock = Lock()
+_SNAPSHOT_PREFIX = "window.__REPORT__ = "
+
+
+class DemoRefreshConflict(Exception):
+    """A saved output must be preserved because its source is not confirmed as mock."""
+
+
+class DemoRefreshUnavailable(Exception):
+    """The saved outputs could not be read or refreshed."""
+
+
+@contextmanager
+def _report_write_lock(data_dir: Path) -> Iterator[None]:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    # All servers and CLI writers share this file. Closing releases the transaction lock.
+    with closing(sqlite3.connect(data_dir / ".report.lock")) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        yield
+
+
+def _require_mock_source(contents: str, path: Path) -> None:
+    match json.loads(contents):
+        case {"meta": {"source": "mock"}}:
+            return
+    raise DemoRefreshConflict(f"{path.name}의 출처가 합성 데모(mock)로 확인되지 않아 보존했습니다.")
+
+
+def _check_demo_outputs(report_path: Path, snapshot_path: Path) -> None:
+    try:
+        contents = report_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if report_path.is_symlink():
+            raise
+        if os.path.lexists(snapshot_path):
+            raise DemoRefreshConflict("report.json이 없어 기존 오프라인 스냅샷을 보존했습니다.") from None
+        return
+    _require_mock_source(contents, report_path)
+    try:
+        script = snapshot_path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        if snapshot_path.is_symlink():
+            raise
+        return
+    if not (script.startswith(_SNAPSHOT_PREFIX) and script.endswith(";")):
+        raise DemoRefreshUnavailable("오프라인 스냅샷의 형식을 확인할 수 없습니다.")
+    _require_mock_source(script[len(_SNAPSHOT_PREFIX):-1], snapshot_path)
+
+
+def refresh_demo(data_dir: Path, web_dir: Path) -> None:
+    """Publish the bundled demo only if it can safely replace the saved outputs."""
+    try:
+        with _report_write_lock(data_dir):
+            _check_demo_outputs(data_dir / "report.json", web_dir / "report_data.js")
+            _publish_report_files(run("mock", write=False), data_dir, web_dir)
+    except (OSError, ValueError, RecursionError, sqlite3.Error) as error:
+        raise DemoRefreshUnavailable("보고서 파일을 읽거나 갱신할 수 없습니다.") from error
 
 
 def _write_report_files(report, data_dir, web_dir):
-    data_dir.mkdir(parents=True, exist_ok=True)
+    with _report_write_lock(data_dir):
+        _publish_report_files(report, data_dir, web_dir)
+
+
+def _publish_report_files(report, data_dir, web_dir):
     web_dir.mkdir(parents=True, exist_ok=True)
     with (
         TemporaryDirectory(dir=data_dir, prefix=".report-") as data_stage,
@@ -52,28 +113,27 @@ def _write_report_files(report, data_dir, web_dir):
         staged_snapshot = Path(web_stage) / snapshot_path.name
         staged_report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         staged_snapshot.write_text(
-            "window.__REPORT__ = " + json.dumps(report, ensure_ascii=False) + ";", encoding="utf-8"
+            _SNAPSHOT_PREFIX + json.dumps(report, ensure_ascii=False) + ";", encoding="utf-8"
         )
-        with _report_write_lock:
-            previous_snapshot = Path(web_stage) / "previous.js"
+        previous_snapshot = Path(web_stage) / "previous.js"
+        try:
+            shutil.copy2(snapshot_path, previous_snapshot)
+        except FileNotFoundError:
+            pass
+        for staged, destination in ((staged_report, report_path), (staged_snapshot, snapshot_path)):
             try:
-                shutil.copy2(snapshot_path, previous_snapshot)
+                shutil.copymode(destination, staged)
             except FileNotFoundError:
                 pass
-            for staged, destination in ((staged_report, report_path), (staged_snapshot, snapshot_path)):
-                try:
-                    shutil.copymode(destination, staged)
-                except FileNotFoundError:
-                    pass
-            staged_snapshot.replace(snapshot_path)
-            try:
-                staged_report.replace(report_path)
-            except OSError:
-                if previous_snapshot.exists():
-                    previous_snapshot.replace(snapshot_path)
-                else:
-                    snapshot_path.unlink()
-                raise
+        staged_snapshot.replace(snapshot_path)
+        try:
+            staged_report.replace(report_path)
+        except OSError:
+            if previous_snapshot.exists():
+                previous_snapshot.replace(snapshot_path)
+            else:
+                snapshot_path.unlink()
+            raise
 
 
 def _pct(ev, section, key):

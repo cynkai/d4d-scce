@@ -1,6 +1,11 @@
 """The committed demo data is regenerable, and the pipeline tells the documented story."""
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 import json
+from multiprocessing import get_context
 import os
+import sqlite3
+from unittest.mock import patch
 
 import pytest
 
@@ -66,7 +71,7 @@ def test_failed_snapshot_staging_preserves_previous_report(monkeypatch, tmp_path
 
     assert json.loads((data_dir / "report.json").read_text(encoding="utf-8")) == old_report
     assert snapshot_path.read_text(encoding="utf-8") == old_snapshot
-    assert sorted(path.name for path in data_dir.iterdir()) == ["report.json"]
+    assert sorted(path.name for path in data_dir.iterdir()) == [".report.lock", "report.json"]
     assert sorted(path.name for path in web_dir.iterdir()) == ["report_data.js"]
 
 
@@ -91,6 +96,41 @@ def test_failed_report_replace_restores_previous_snapshot(monkeypatch, tmp_path)
 
     assert json.loads(report_path.read_text(encoding="utf-8")) == old_report
     assert snapshot_path.read_bytes() == old_snapshot
+
+
+def _try_partner_publication(data_dir, web_dir):
+    with patch.object(sqlite3, "connect", partial(sqlite3.connect, timeout=0)):
+        try:
+            pipeline._write_report_files({"meta": {"source": "partner"}}, data_dir, web_dir)
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+                raise
+            return False
+    return True
+
+
+def test_demo_refresh_serializes_with_independent_partner_writer(tmp_path):
+    data_dir, web_dir = tmp_path / "data", tmp_path / "web"
+    report_path = data_dir / "report.json"
+    pipeline._write_report_files({"meta": {"source": "mock"}}, data_dir, web_dir)
+
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as writers:
+        def publish_partner():
+            return writers.submit(_try_partner_publication, data_dir, web_dir).result(timeout=15)
+
+        def build_demo(*args, **kwargs):
+            assert not publish_partner()
+            return {"meta": {"source": "mock"}, "refreshed": True}
+
+        with patch.object(pipeline, "run", build_demo):
+            pipeline.refresh_demo(data_dir, web_dir)
+        assert json.loads(report_path.read_text(encoding="utf-8"))["refreshed"]
+        assert publish_partner()
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    snapshot = (web_dir / "report_data.js").read_text(encoding="utf-8")
+    assert report == {"meta": {"source": "partner"}}
+    assert json.loads(snapshot.removeprefix("window.__REPORT__ = ").removesuffix(";")) == report
 
 
 @pytest.fixture(scope="module")
