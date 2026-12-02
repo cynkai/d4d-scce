@@ -15,15 +15,19 @@ FastAPI 백엔드 — report API + 정적 대시보드 서빙.
   또는  ./run.sh
 """
 
+from dataclasses import dataclass
+from datetime import date
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import sys
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.types import Scope
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data", "report.json")
@@ -35,40 +39,100 @@ app = FastAPI(title="SCCE — 방산 공급망 자격증명 노출 조기경보"
 logger = logging.getLogger(__name__)
 
 
-def _load():
+class InvalidReport(ValueError):
+    """The stored report cannot be used for consistent vendor and advisory lookups."""
+
+
+@dataclass(frozen=True, slots=True)
+class SavedReport:
+    content: dict
+    vendors: dict[str, dict]
+    advisories: dict[str, dict]
+
+
+def _finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise InvalidReport("보고서에 유한하지 않은 수치가 있습니다.")
+    return value
+
+
+def _has_text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _vendor_index(rows) -> dict[str, dict]:
+    if not isinstance(rows, list):
+        raise InvalidReport("협력사 또는 통보문 목록 형식이 잘못되었습니다.")
+    index = {}
+    for row in rows:
+        vid = row.get("vendor_id") if isinstance(row, dict) else None
+        if not _has_text(vid) or vid in index:
+            raise InvalidReport("목록의 협력사 ID가 누락되거나 중복되었습니다.")
+        index[vid] = row
+    return index
+
+
+def _valid_vendor(row: dict) -> bool:
+    match row:
+        case {
+            "name": str(name), "status": str(status), "breakdown": dict(), "counts": dict(),
+            "risk_score": risk, "confidence": {"score": confidence},
+        }:
+            return bool(name.strip() and status.strip()) and all(
+                type(score) in (int, float) and abs(score) <= sys.float_info.max
+                for score in (risk, confidence)
+            )
+    return False
+
+
+def _load() -> SavedReport:
     try:
         with open(DATA, encoding="utf-8") as f:
-            return json.load(f)
+            report = json.load(f, parse_float=_finite_float, parse_constant=_finite_float)
+        match report:
+            case {
+                "meta": {"source": str(source), "generated_today": str(day)},
+                "kpis": dict(),
+                "ranked_vendors": rows,
+            } if source.strip() and date.fromisoformat(day).isoformat() == day:
+                vendors = _vendor_index(rows)
+            case _:
+                raise InvalidReport("보고서 출처, 기준일 또는 필수 목록을 확인할 수 없습니다.")
+        advisories = _vendor_index(report.get("advisories", []))
+        if not all(_valid_vendor(row) for row in vendors.values()):
+            raise InvalidReport("협력사 이름, 상태 또는 점수 정보가 잘못되었습니다.")
+        for vid, notice in advisories.items():
+            if vid not in vendors or not _has_text(notice.get("title")) or not _has_text(notice.get("notice_draft")):
+                raise InvalidReport("통보문의 협력사 ID, 제목 또는 본문이 잘못되었습니다.")
+        return SavedReport(report, vendors, advisories)
     except FileNotFoundError as error:
-        raise HTTPException(503, "report.json 없음 — python pipeline.py 먼저 실행") from error
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        logger.warning("보고서를 읽을 수 없음", exc_info=True)
-        raise HTTPException(503, "report.json 읽기 실패 — python pipeline.py로 다시 생성") from error
+        raise HTTPException(503, "report.json이 없습니다. 해당 출처의 보고서 파일을 복원해 주세요.") from error
+    except (OSError, ValueError, RecursionError) as error:
+        reason = str(error) if isinstance(error, InvalidReport) else type(error).__name__
+        logger.warning("report.json 읽기 또는 구조 검증 실패 (%s)", reason)
+        raise HTTPException(503, "report.json을 읽을 수 없습니다. 해당 출처의 정상 보고서 파일을 확인해 주세요.") from error
 
 
 @app.get("/api/report")
 def report():
-    return _load()
+    return _load().content
 
 
 @app.get("/api/vendor/{vid}")
 def vendor(vid: str):
     r = _load()
-    v = next((x for x in r["ranked_vendors"] if x["vendor_id"] == vid), None)
-    if not v:
+    if vid not in r.vendors:
         raise HTTPException(404, f"vendor {vid} 없음")
-    v = dict(v)
-    v["advisory"] = next((a for a in r.get("advisories", []) if a["vendor_id"] == vid), None)
-    return v
+    return {**r.vendors[vid], "advisory": r.advisories.get(vid)}
 
 
 @app.get("/api/advisory/{vid}")
 def advisory(vid: str):
-    r = _load()
-    a = next((x for x in r.get("advisories", []) if x["vendor_id"] == vid), None)
-    if not a:
-        raise HTTPException(404, "해당 업체 통보문 없음(활성 침해 아님)")
-    return a
+    advisories = _load().advisories
+    if vid not in advisories:
+        raise HTTPException(404, "해당 업체의 통보문이 없습니다.")
+    return advisories[vid]
 
 
 @app.post("/api/refresh")
@@ -89,5 +153,12 @@ def index():
     return FileResponse(os.path.join(WEB, "index.html"))
 
 
-# 정적 파일 (styles.css, app.js, report_data.js)
-app.mount("/", StaticFiles(directory=WEB), name="web")
+class DashboardFiles(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if path == "report_data.js":
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+
+app.mount("/", DashboardFiles(directory=WEB), name="web")

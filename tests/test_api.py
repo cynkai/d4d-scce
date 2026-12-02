@@ -24,17 +24,118 @@ def test_dashboard_is_served():
     assert client.get("/").status_code == 200
 
 
-@pytest.mark.parametrize("contents", [None, b'{"ranked_vendors":', b"\xff"])
-def test_report_read_failure_returns_service_unavailable(monkeypatch, tmp_path, contents):
-    report_path = tmp_path / "report.json"
-    if contents is not None:
-        report_path.write_bytes(contents)
-    monkeypatch.setattr(server, "DATA", report_path)
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_served_snapshot_is_not_cached_between_report_replacements(method):
+    response = client.request(method, "/report_data.js?v=20")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
 
-    for url in ("/api/report", "/api/vendor/example", "/api/advisory/example"):
+
+@pytest.fixture
+def saved_report_path(monkeypatch, tmp_path):
+    report_path = tmp_path / "report.json"
+    monkeypatch.setattr(server, "DATA", report_path)
+    return report_path
+
+
+def assert_unavailable(vid):
+    for url in ("/api/report", f"/api/vendor/{vid}", f"/api/advisory/{vid}"):
         response = client.get(url)
         assert response.status_code == 503
-        assert "python pipeline.py" in response.json()["detail"]
+        detail = response.json()["detail"]
+        assert "report.json" in detail
+        assert "pipeline.py" not in detail
+
+
+EMPTY_REPORT = {
+    "meta": {"source": "partner", "generated_today": "2026-07-04"},
+    "kpis": {},
+    "ranked_vendors": [],
+}
+
+
+def report_bytes(**fields):
+    return json.dumps({**EMPTY_REPORT, **fields}).encode()
+
+
+@pytest.mark.parametrize("contents", [
+    pytest.param(None, id="missing"),
+    pytest.param(b'{"ranked_vendors":', id="invalid-json"),
+    pytest.param(b"\xff", id="invalid-utf8"),
+    pytest.param(b"null", id="null-report"),
+    pytest.param(b'{"meta":{"source":"partner"}}', id="missing-index"),
+    pytest.param(report_bytes(meta={"source": "partner"}), id="missing-date"),
+    pytest.param(report_bytes(meta={"source": "partner", "generated_today": "2026-02-30"}), id="impossible-date"),
+    pytest.param(report_bytes(meta={"generated_today": "2026-07-04"}), id="missing-source"),
+    pytest.param(report_bytes(kpis=[]), id="invalid-kpis"),
+    pytest.param(report_bytes(ranked_vendors={}), id="invalid-vendors"),
+    pytest.param(report_bytes(advisories=None), id="invalid-advisories"),
+    pytest.param(report_bytes(extra=[float("nan")]), id="nonfinite-extra"),
+    pytest.param(report_bytes(extra=["1e400"]).replace(b'"1e400"', b"1e400"), id="nonfinite-exponent"),
+])
+def test_report_read_failure_returns_service_unavailable(saved_report_path, contents):
+    if contents is not None:
+        saved_report_path.write_bytes(contents)
+
+    assert_unavailable("example")
+    assert (saved_report_path.read_bytes() if saved_report_path.exists() else None) == contents
+
+
+@pytest.mark.parametrize(("index", "overrides"), [
+    pytest.param("ranked_vendors", None, id="null-row"),
+    pytest.param("ranked_vendors", {}, id="duplicate-vendor"),
+    pytest.param("ranked_vendors", {"vendor_id": "new", "risk_score": True}, id="boolean-score"),
+    pytest.param("ranked_vendors", {"vendor_id": "new", "confidence": {"score": "0.5"}}, id="string-confidence"),
+    pytest.param("ranked_vendors", {"vendor_id": "new", "counts": []}, id="invalid-counts"),
+    pytest.param("advisories", {}, id="duplicate-advisory"),
+    pytest.param("advisories", {"vendor_id": " "}, id="blank-advisory-id"),
+    pytest.param("advisories", {"vendor_id": "absent"}, id="dangling-advisory"),
+])
+def test_invalid_trailing_row_rejects_all_reads_until_repaired(saved_report_path, index, overrides):
+    report = json.loads((Path(pipeline.__file__).parent / "data" / "report.json").read_bytes())
+    advisory = report["advisories"][0]
+    vid = advisory["vendor_id"]
+    vendor = next(v for v in report["ranked_vendors"] if v["vendor_id"] == vid)
+    invalid_row = {**report[index][0], **overrides} if overrides is not None else None
+    incomplete = {**report, index: [*report[index], invalid_row]}
+    contents = json.dumps(incomplete).encode()
+    saved_report_path.write_bytes(contents)
+    assert_unavailable(vid)
+    assert saved_report_path.read_bytes() == contents
+
+    replacement = saved_report_path.with_suffix(".new")
+    replacement.write_text(json.dumps(report), encoding="utf-8")
+    replacement.replace(saved_report_path)
+    assert client.get("/api/report").json() == report
+    assert client.get(f"/api/vendor/{vid}").json() == {**vendor, "advisory": advisory}
+    assert client.get(f"/api/advisory/{vid}").json() == advisory
+
+
+@pytest.mark.parametrize("field", ["title", "notice_draft"])
+def test_incomplete_advisory_is_unavailable(saved_report_path, field):
+    report = json.loads((Path(pipeline.__file__).parent / "data" / "report.json").read_bytes())
+    notice = report["advisories"][0]
+    notice[field] = " "
+    saved_report_path.write_text(json.dumps(report), encoding="utf-8")
+    assert_unavailable(notice["vendor_id"])
+
+
+@pytest.mark.parametrize("include_vendor", [False, True], ids=["empty", "ranked-vendor"])
+def test_legacy_report_without_advisories(saved_report_path, include_vendor):
+    report = {**EMPTY_REPORT, "meta": {**EMPTY_REPORT["meta"], "source": "local-archive"}, "extension": [0, None]}
+    if include_vendor:
+        demo = json.loads((Path(pipeline.__file__).parent / "data" / "report.json").read_bytes())
+        vendor = demo["ranked_vendors"][0]
+        report["ranked_vendors"] = [vendor]
+    saved_report_path.write_text(json.dumps(report), encoding="utf-8")
+    response = client.get("/api/report")
+    assert response.status_code == 200
+    assert response.json() == report
+    assert client.get("/api/vendor/example").status_code == 404
+    assert client.get("/api/advisory/example").status_code == 404
+    if include_vendor:
+        assert client.get(f"/api/vendor/{vendor['vendor_id']}").json() == {**vendor, "advisory": None}
+        assert client.get(f"/api/advisory/{vendor['vendor_id']}").status_code == 404
 
 
 @pytest.fixture
