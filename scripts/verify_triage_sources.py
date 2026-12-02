@@ -18,14 +18,14 @@ def open_triage(page: Page, source: str, delivery: str) -> None:
 def expect_fresh(card: Locator) -> None:
     expect(card.locator(".st-pill")).to_have_text("신규")
     expect(card.locator(".assignee")).to_contain_text("미지정")
-    expect(card.locator('[data-a="dispatch"]')).to_be_enabled()
+    expect(card.get_by_role("checkbox", name="수동 발송 기록")).not_to_be_checked()
     expect(card.locator(".clock")).to_have_text("15:00")
 
 
 def expect_partner_state(shared: Locator, partner_only: Locator) -> None:
     expect(shared.locator(".st-pill")).to_have_text("조사중")
     expect(shared.locator(".assignee")).to_contain_text("김분석")
-    expect(shared.locator('[data-a="dispatch"]')).to_be_disabled()
+    expect(shared.get_by_role("checkbox", name="수동 발송 기록")).to_be_checked()
     expect(shared.locator(".clock")).to_have_text("13:00")
     expect(partner_only.locator(".st-pill")).to_have_text("조치완료")
 
@@ -68,8 +68,9 @@ def main() -> None:
         cards = page.locator("#triage-list .inc")
         shared = cards.filter(has_text=shared_incident["log_id"])
         partner_only = cards.filter(has_text="PARTNER-ONLY")
-        for action in ("ack", "assign", "dispatch"):
+        for action in ("ack", "assign"):
             shared.locator(f'[data-a="{action}"]').click()
+        shared.get_by_role("checkbox", name="수동 발송 기록").check()
         partner_only.locator('[data-a="contain"]').click()
 
         page.clock.set_fixed_time("2026-07-04T00:02:00Z")
@@ -102,6 +103,19 @@ def main() -> None:
             page.reload()
             open_triage(page, "PARTNER", "API")
             expect_partner_state(shared, partner_only)
+
+        api = {**partner, "advisories": []}
+        page.reload()
+        open_triage(page, "PARTNER", "API")
+        expect(shared.get_by_role("button", name="통보문 보기")).to_be_disabled()
+        expect(partner_only.get_by_role("checkbox", name="수동 발송 기록")).to_be_disabled()
+        recorded = shared.get_by_role("checkbox", name="수동 발송 기록")
+        expect(recorded).to_be_checked()
+        recorded.uncheck()
+        expect(recorded).to_be_disabled()
+        page.reload()
+        open_triage(page, "PARTNER", "API")
+        expect(recorded).not_to_be_checked()
 
         api, snapshot = None, demo
         page.reload()

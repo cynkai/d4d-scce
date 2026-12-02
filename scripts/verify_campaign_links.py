@@ -109,6 +109,67 @@ def shared_log_state(page: Page, _root: Path) -> None:
         expect(page.locator("#nav-triage-badge")).to_have_text("1")
 
 
+def advisory_handoff(page: Page, root: Path) -> None:
+    report = json.loads((root / "data/report.json").read_text(encoding="utf-8"))
+    notice = next(a for a in report["advisories"] if a["vendor_id"] == "V003")
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    triage = page.locator('[data-view="triage"]')
+    triage.click()
+    card = page.locator(".inc").filter(has_text="세종전술통신")
+    marker = card.get_by_role("checkbox", name="수동 발송 기록")
+    card.get_by_role("button", name="통보문 보기").click()
+    advisory = page.locator("#detail-body .advisory")
+    copy = advisory.get_by_role("button", name="통보문 복사")
+    expect(copy).to_be_focused()
+    assert advisory.locator("pre").text_content() == notice["notice_draft"]
+
+    manual = page.get_by_text("통보문 본문을 선택해 복사하세요.", exact=False)
+    copied = page.get_by_text("통보문 복사됨", exact=True)
+    page.evaluate("() => Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true})")
+    copy.click()
+    expect(manual).to_be_visible()
+    page.evaluate("""() => Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+        writeText(text) {
+            window.requestedNotice = text;
+            return new Promise(resolve => { window.finishWrite = resolve; });
+        }
+    }})""")
+    copy.click()
+    assert page.evaluate("window.requestedNotice") == notice["notice_draft"]
+    expect(copied).to_have_count(0)
+    expect(copy).to_have_text("통보문 복사")
+    page.evaluate("() => window.finishWrite()")
+    expect(copied).to_be_visible()
+    page.evaluate("""() => { navigator.clipboard.writeText = async () => { throw Error('permission denied'); }; }""")
+    copy.click()
+    expect(manual).to_be_visible()
+    assert not errors, errors
+
+    triage.click()
+    expect(marker).not_to_be_checked()
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    marker.check()
+    expect(marker).to_be_checked()
+    assert not requests, requests
+    other = page.locator(".inc").filter(has_text="태성회로").get_by_role("checkbox", name="수동 발송 기록")
+    for checked in (True, False):
+        page.reload()
+        triage.click()
+        expect(marker).to_be_checked(checked=checked)
+        expect(other).not_to_be_checked()
+        if checked:
+            marker.uncheck()
+
+    page.evaluate("() => { Storage.prototype.setItem = () => { throw Error('storage unavailable'); }; }")
+    marker.check()
+    expect(page.get_by_text("이 탭에 발송 기록을 저장할 수 없습니다", exact=False)).to_be_visible()
+    page.reload()
+    triage.click()
+    expect(marker).not_to_be_checked()
+
+
 def sla_deadline(page: Page, _root: Path) -> None:
     page.locator('[data-view="triage"]').click()
     cards = page.locator("#triage-list .inc")
@@ -146,14 +207,13 @@ def legacy_state(page: Page, _root: Path) -> None:
         page.locator('[data-view="triage"]').click()
         expect(unique.locator(".st-pill")).to_have_text("조사중")
         expect(unique.locator(".assignee")).to_contain_text("이대응")
-        expect(unique.locator('.inc-actions button[data-a="dispatch"]')).to_have_text("발송됨✓")
-        expect(unique.locator('.inc-actions button[data-a="dispatch"]')).to_be_disabled()
+        expect(unique.get_by_role("checkbox", name="수동 발송 기록")).to_be_checked()
         expect(unique.locator(".clock")).to_have_text("SLA 위반")
         expect(shared).to_have_count(2)
         for card in shared.all():
             expect(card.locator(".st-pill")).to_have_text("신규")
             expect(card.locator(".assignee")).to_contain_text("미지정")
-            expect(card.locator('.inc-actions button[data-a="dispatch"]')).to_be_enabled()
+            expect(card.get_by_role("checkbox", name="수동 발송 기록")).not_to_be_checked()
             expect(card.locator(".clock")).not_to_have_text("SLA 위반")
         expect(page.locator("#nav-triage-badge")).to_have_text("3")
 
@@ -193,7 +253,7 @@ def vendor_keyed_legacy_state(page: Page, bundle: Path) -> None:
     migrated = cards.filter(has_text="태성회로").filter(has_text="C00001")
     expect(migrated.locator(".st-pill")).to_have_text("조치완료")
     expect(migrated.locator(".assignee")).to_contain_text("이대응")
-    expect(migrated.locator('[data-a="dispatch"]')).to_be_disabled()
+    expect(migrated.get_by_role("checkbox", name="수동 발송 기록")).to_be_checked()
     expect(cards.filter(has_text="세종전술통신").locator(".st-pill")).to_have_text("신규")
     expect(cards.filter(has_text="동방센서텍").locator(".st-pill")).to_have_text(["신규"] * 4)
     first["infection_date"] = "2026-07-01"
@@ -212,7 +272,7 @@ def main() -> None:
         with playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH")) as browser:
             for scenario, bundle in (
                 (vendor_campaigns, root), (noncritical_pivots, root),
-                (incident_attribution, fixture), (shared_log_state, fixture),
+                (incident_attribution, fixture), (shared_log_state, fixture), (advisory_handoff, root),
                 (legacy_state, legacy_fixture), (vendor_keyed_legacy_state, legacy_fixture),
                 (sla_deadline, root),
             ):
