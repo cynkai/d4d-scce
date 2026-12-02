@@ -367,7 +367,7 @@ def run(source="mock", write=True, **kw):
             "generated_today": REPORT_DATE.isoformat(),
             "source": source,
             "demo_claim": timing_summary,
-            "data_scope": "합성/가공 데이터 기반 오프라인 재현 데모",
+            "data_scope": "파트너 관측 데이터" if source == "partner" else "합성/가공 데이터 기반 오프라인 재현 데모",
             "demo_flow": ["개요", "SIEM", "인시던트 대응", "조사", "보고서·탐지룰"],
             "decision_rule": "최근 30일 스틸러 감염 + HIGH 크리덴셜(VPN/SSO/Admin/Cloud/Repo) + 다중 협력사 동일 C2/스틸러 상관",
         },

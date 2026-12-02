@@ -6,6 +6,7 @@ import pytest
 
 import generate_synthetic as gen
 import pipeline
+import stealthmole_client
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SYN = os.path.join(ROOT, "data", "synthetic")
@@ -34,6 +35,15 @@ def test_offline_dashboard_snapshot_matches_api_report():
     assert snapshot.startswith(prefix) and snapshot.endswith(";")
     assert json.loads(snapshot[len(prefix):-1]) == api_report
     assert api_report["meta"]["source"] == "mock"
+    assert "합성" in api_report["meta"]["data_scope"]
+
+
+def test_partner_report_identifies_observation_source(monkeypatch):
+    monkeypatch.setattr(stealthmole_client, "search_domain", lambda *args, **kw: ({"data": []}, None))
+    report = pipeline.run("partner", write=False, domains=["source-test.example"])
+    assert report["meta"]["source"] == "partner"
+    assert report["meta"]["data_scope"] == "파트너 관측 데이터"
+    assert report["evaluation"] is None
 
 
 def test_failed_snapshot_staging_preserves_previous_report(monkeypatch, tmp_path):
