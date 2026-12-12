@@ -76,6 +76,19 @@ def _replace_link(path: Path, target: str) -> None:
 
 
 def _keep_legacy_file(path: Path, previous: Path, staged: Path) -> None:
+    staged.unlink(missing_ok=True)
+    if path.is_symlink():
+        active = previous.parent.resolve()
+        members = {active.parent / slot / path.name for slot in _SLOTS}
+        target = path.parent / path.readlink()
+        # Resolve current, but keep the member itself if it is a legacy link.
+        source = target.parent.resolve() / target.name
+        if source not in members and path.exists():
+            source = path.resolve()
+        if source == active / path.name:
+            return  # Linking the member back to itself would create a loop.
+        if source in members:
+            path = source
     if not os.path.lexists(path):
         previous.unlink(missing_ok=True)
         return
@@ -125,16 +138,17 @@ def publish_report_files(report: dict, data_dir: Path, web_dir: Path) -> None:
             shutil.copymode(path, staged)
         except FileNotFoundError:
             pass
-        # Replacing the inode also preserves the bytes held by existing open readers.
-        staged.replace(upcoming / path.name)
 
+    # A public name can still point directly into the upcoming slot. Preserve
+    # both old values behind current before replacing either member of that slot.
     for path in outputs:
         target = _public_target(path, store)
         if _link_target(path) == target:
             continue
-        # Converting a legacy name must expose its *old* bytes (or its old absence).
-        # A kill between installing the two aliases therefore changes neither value.
-        _keep_legacy_file(path, active / path.name, staging / path.name)
+        _keep_legacy_file(path, active / path.name, staging / (path.name + ".old"))
         _replace_link(path, target)
 
+    for path in outputs:
+        # Replacing the inode preserves the bytes held by existing open readers.
+        (staging / path.name).replace(upcoming / path.name)
     _replace_link(current, upcoming.name)

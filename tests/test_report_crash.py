@@ -109,6 +109,54 @@ def test_kill_at_managed_commit_publishes_exactly_one_version(tmp_path, when, ex
     assert read_pair(tmp_path) == (expected, expected)
 
 
+@pytest.mark.parametrize("alias", ["report", "snapshot"])
+@pytest.mark.parametrize("target", ["absolute", "relative", "active", "inactive"])
+def test_kill_before_commit_preserves_relinked_pair(tmp_path, alias, target):
+    report, snapshot = public_paths(tmp_path)
+    path = report if alias == "report" else snapshot
+    pipeline._write_report_files(OLD, report.parent, snapshot.parent)
+    pinned = path.resolve()
+    if target == "inactive":
+        # Keep the same generation visible while its old slot becomes reusable.
+        pipeline._write_report_files(OLD, report.parent, snapshot.parent)
+        assert pinned != path.resolve()
+    links = {
+        "absolute": report.parent / ".report-store" / "current" / path.name,
+        "relative": "./" + os.readlink(path),
+        "active": pinned,
+        "inactive": pinned,
+    }
+    path.unlink()
+    path.symlink_to(links[target])
+    original = report.read_bytes(), snapshot.read_bytes()
+
+    kill_during_save(tmp_path, "commit", "before")
+
+    assert (report.read_bytes(), snapshot.read_bytes()) == original
+    assert read_pair(tmp_path) == (OLD, OLD)
+    assert managed_snapshot_bytes(report.parent, snapshot.parent) == original[1]
+    retry = {"generation": "retry"}
+    pipeline._write_report_files(retry, report.parent, snapshot.parent)
+    assert read_pair(tmp_path) == (retry, retry)
+
+
+def test_repeated_kills_preserve_a_pair_pinned_to_an_older_generation(tmp_path):
+    report, snapshot = public_paths(tmp_path)
+    pipeline._write_report_files(OLD, report.parent, snapshot.parent)
+    pinned = report.resolve(), snapshot.resolve()
+    pipeline._write_report_files({"generation": "superseded"}, report.parent, snapshot.parent)
+    for alias, saved in zip((report, snapshot), pinned):
+        alias.unlink()
+        alias.symlink_to(saved)
+
+    for checkpoint in ("first-alias", "inactive-json"):
+        kill_during_save(tmp_path, checkpoint, "after")
+        assert read_pair(tmp_path) == (OLD, OLD)
+
+    pipeline._write_report_files(NEW, report.parent, snapshot.parent)
+    assert read_pair(tmp_path) == (NEW, NEW)
+
+
 @pytest.mark.parametrize(("checkpoint", "when"), [("inactive-json", "after"), ("partial-snapshot", "during")])
 def test_kill_while_staging_keeps_previous_version_and_allows_retry(tmp_path, checkpoint, when):
     report, snapshot = public_paths(tmp_path)
