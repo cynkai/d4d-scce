@@ -141,6 +141,37 @@ def _try_partner_publication(data_dir, web_dir):
     return True
 
 
+def test_demo_initialization_rechecks_after_partner_publishes(monkeypatch, tmp_path):
+    data_dir, web_dir = tmp_path / "data", tmp_path / "web"
+    acquire_lock = pipeline._report_write_lock
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as writers:
+        def publish_partner_before_lock(directory):
+            assert writers.submit(_try_partner_publication, data_dir, web_dir).result(timeout=15)
+            return acquire_lock(directory)
+
+        monkeypatch.setattr(pipeline, "_report_write_lock", publish_partner_before_lock)
+        assert pipeline.initialize_demo(data_dir, web_dir) is False
+
+    report = json.loads((data_dir / "report.json").read_text(encoding="utf-8"))
+    snapshot = (web_dir / "report_data.js").read_text(encoding="utf-8")
+    assert report == {"meta": {"source": "partner"}}
+    assert json.loads(snapshot.removeprefix("window.__REPORT__ = ").removesuffix(";")) == report
+
+
+def test_demo_initialization_with_a_lone_snapshot_needs_no_write_lock(tmp_path):
+    data_dir, web_dir = tmp_path / "data", tmp_path / "web"
+    web_dir.mkdir()
+    snapshot = web_dir / "report_data.js"
+    saved = b'window.__REPORT__ = {"meta":{"source":"partner"}};'
+    snapshot.write_bytes(saved)
+
+    with patch.object(pipeline, "_report_write_lock", side_effect=PermissionError) as lock:
+        assert pipeline.initialize_demo(data_dir, web_dir) is False
+        lock.assert_not_called()
+    assert snapshot.read_bytes() == saved
+    assert not data_dir.exists()
+
+
 def test_demo_refresh_serializes_with_independent_partner_writer(tmp_path):
     data_dir, web_dir = tmp_path / "data", tmp_path / "web"
     report_path = data_dir / "report.json"
