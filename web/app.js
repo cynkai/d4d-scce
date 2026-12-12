@@ -10,7 +10,8 @@
     return n;
   };
   const esc = (s) => String(s == null ? "" : s)
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
   // 콘텐츠 교체 시 페이드 재생(순간전환 방지)
   function retrigger(node) {
@@ -249,7 +250,7 @@
         <div class="rank">${String(rank).padStart(2, "0")}</div>
         <div class="vmain">
           <div class="name">${esc(v.name)}</div>
-          <div class="meta">${v.tier}차 · ${esc(v.criticality)} · conf ${v.confidence.score}</div>
+          <div class="meta">${esc(v.tier)}차 · ${esc(v.criticality)} · conf ${esc(v.confidence.score)}</div>
           <div class="chips" style="margin-top:6px">${mitres}</div>
         </div>
         <div>
@@ -297,7 +298,7 @@
     head.innerHTML = `
       <div>
         <div class="dt-name">${esc(v.name)}</div>
-        <div class="dt-crit">${v.tier}차 협력사 · ${esc(v.criticality)}</div>
+        <div class="dt-crit">${esc(v.tier)}차 협력사 · ${esc(v.criticality)}</div>
         <div class="conf"><div class="track"><i style="width:${Math.round(v.confidence.score*100)}%"></i></div>
           <span class="pct">신뢰도 ${Math.round(v.confidence.score*100)}%</span></div>
       </div>
@@ -320,13 +321,13 @@
     const anatomy = el("div", "anatomy");
     anatomy.innerHTML = segs.map(s => {
       const pct = Math.max((s.val / raw) * 100, s.val > 0 ? 1.5 : 0);
-      return `<i class="a-${s.k}" style="width:${pct}%" title="${s.label} ${s.val}"></i>`;
+      return `<i class="a-${s.k}" style="width:${pct}%" title="${esc(s.label)} ${esc(s.val)}"></i>`;
     }).join("");
     b.appendChild(anatomy);
     const legend = el("div", "anatomy-legend");
     legend.innerHTML = segs.map(s =>
-      `<span><i class="a-${s.k}"></i>${s.label} <b>${s.val}</b></span>`).join("") +
-      `<span class="mult">raw ${raw.toFixed(1)} <span class="op">×</span> 임무영향 ${bd.mission_multiplier}
+      `<span><i class="a-${s.k}"></i>${esc(s.label)} <b>${esc(s.val)}</b></span>`).join("") +
+      `<span class="mult">raw ${raw.toFixed(1)} <span class="op">×</span> 임무영향 ${esc(bd.mission_multiplier)}
          <span class="op">=</span> <b class="final">${v.risk_score.toFixed(1)}</b></span>`;
     b.appendChild(legend);
     b.insertAdjacentHTML("beforeend", responseImpactHtml(v.response_impact));
@@ -344,9 +345,9 @@
         const t = ra.trajectory || {};
         const topPct = ra.rank / ra.of * 100;
         const share = ra.portfolio_share_pct;
-        chips.push(`<span class="rc rc-rank">순위 ${ra.rank}/${ra.of} · 상위 ${topPct < 1 ? "1% 미만" : Math.round(topPct) + "%"}</span>`);
+        chips.push(`<span class="rc rc-rank">순위 ${esc(ra.rank)}/${esc(ra.of)} · 상위 ${topPct < 1 ? "1% 미만" : Math.round(topPct) + "%"}</span>`);
         chips.push(`<span class="rc rc-share">포트폴리오 위험 비중 ${Number.isFinite(share) ? share + "%" : "산출 불가"}</span>`);
-        chips.push(`<span class="rc rc-traj rc-${t.state}">${esc(t.label || "")}</span>`);
+        chips.push(`<span class="rc rc-traj rc-${esc(t.state)}">${esc(t.label || "")}</span>`);
       }
       strip.innerHTML = chips.join("");
       b.appendChild(strip);
@@ -360,9 +361,9 @@
       const catBox = el("div", "catbd");
       catBox.innerHTML = Object.entries(catBd).map(([cat, val]) => `
         <div class="catbd-row">
-          <span class="catbd-label">${CAT_KO[cat] || cat}</span>
+          <span class="catbd-label">${esc(CAT_KO[cat] || cat)}</span>
           <div class="catbd-bar"><i style="width:${Math.max(val / maxCat * 100, 4)}%"></i></div>
-          <span class="catbd-val">${val}</span>
+          <span class="catbd-val">${esc(val)}</span>
         </div>`).join("");
       b.appendChild(catBox);
       b.appendChild(el("div", "catbd-note",
@@ -400,7 +401,7 @@
         const urls = (inc.exposed_urls || []).map(u => `<code>${esc(u)}</code>`).join("");
         e.innerHTML = `
           <div class="row"><span>스틸러</span><b>${esc(inc.stealer_family)}</b></div>
-          <div class="row"><span>감염일</span><b>${esc(inc.infection_date)} · ${inc.age_days}일 전</b></div>
+          <div class="row"><span>감염일</span><b>${esc(inc.infection_date)} · ${esc(inc.age_days)}일 전</b></div>
           <div class="row"><span>단말</span><b>${esc(inc.machine_id)}</b></div>
           <div class="row"><span>유출 유형</span><b>${esc(cats)}</b></div>
           <div class="urls">${urls}</div>`;
@@ -435,7 +436,7 @@
       b.appendChild(el("div", "section-t", "출처 (citation)"));
       const pc = el("div", "chips");
       pc.innerHTML = v.provenance.slice(0, 8).map(p =>
-        `<span class="chip">${esc(p.source)} ×${p.count}</span>`).join("");
+        `<span class="chip">${esc(p.source)} ×${esc(p.count)}</span>`).join("");
       b.appendChild(pc);
     }
 
@@ -470,7 +471,7 @@
         <div class="ct">
           <span class="id">${esc(c.campaign_id)}</span>
           ${c.threat_actor ? `<span class="chip hot">${esc(c.threat_actor)}</span>` : ""}
-          <span class="conf-t">conf ${c.confidence}</span>
+          <span class="conf-t">conf ${esc(c.confidence)}</span>
         </div>
         <div class="note">${esc(c.note)}</div>
         <div class="vs">${vs}</div>`;
@@ -496,13 +497,13 @@
       아직 활성 침해가 아닌 협력사 중 <b>다음 표적 가능성</b> 상위 ${preds.length}개.
       <span class="fc-caveat">다중 신호 휴리스틱(확정 아님) · 근거 명시</span></div>`;
     const cards = preds.map(p => `
-      <div class="fc-card fc-${p.band}">
+      <div class="fc-card fc-${esc(p.band)}">
         <div class="fc-top">
           <span class="fc-name">${esc(p.name)}</span>
-          <span class="fc-meta">${p.tier}차 · ${esc(p.criticality)}</span>
-          <span class="fc-score">${p.escalation_risk}<small>/100</small></span>
+          <span class="fc-meta">${esc(p.tier)}차 · ${esc(p.criticality)}</span>
+          <span class="fc-score">${esc(p.escalation_risk)}<small>/100</small></span>
         </div>
-        <div class="fc-bar"><i style="width:${p.escalation_risk}%"></i></div>
+        <div class="fc-bar"><i style="width:${esc(p.escalation_risk)}%"></i></div>
         <ul class="fc-reasons">${p.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul>
       </div>`).join("");
     b.innerHTML = head + `<div class="fc-grid">${cards}</div>`;
@@ -640,7 +641,7 @@
     const t = $("#mitre-tbl");
     t.innerHTML = `<tr><th>기법 ID</th><th>이름</th><th style="text-align:right">관측</th></tr>` +
       rows.map(r => `<tr><td><span class="id">${esc(r.technique_id)}</span></td>
-        <td>${esc(r.name)}</td><td class="cnt">${r.count}</td></tr>`).join("");
+        <td>${esc(r.name)}</td><td class="cnt">${esc(r.count)}</td></tr>`).join("");
   }
   function renderIoc(rows) {
     $("#ioc-count").textContent = `${rows.length}건`;
@@ -648,7 +649,7 @@
     t.innerHTML = `<tr><th>유형</th><th>지표</th><th>맥락</th><th style="text-align:right">건수</th></tr>` +
       rows.map(r => `<tr><td class="mono">${esc(r.type)}</td>
         <td><span class="id">${esc(r.value)}</span></td>
-        <td>${esc(r.context)}</td><td class="cnt">${r.count}</td></tr>`).join("");
+        <td>${esc(r.context)}</td><td class="cnt">${esc(r.count)}</td></tr>`).join("");
   }
 
   // ---- replay (time machine) ----------------------------------------------
@@ -735,10 +736,10 @@
 
     // stats
     $("#replay-stats").innerHTML =
-      `<span class="s">유출 <b>${s.exposed_credentials}</b></span>
-       <span class="s">감염기기 <b>${s.infected_machines}</b></span>
-       <span class="s ${s.active_compromises ? "hot" : ""}">활성침해 <b>${s.active_compromises}</b></span>
-       <span class="s ${s.campaign_detected ? "hot" : ""}">캠페인 확산 <b>${s.campaign_spread}</b></span>`;
+      `<span class="s">유출 <b>${esc(s.exposed_credentials)}</b></span>
+       <span class="s">감염기기 <b>${esc(s.infected_machines)}</b></span>
+       <span class="s ${s.active_compromises ? "hot" : ""}">활성침해 <b>${esc(s.active_compromises)}</b></span>
+       <span class="s ${s.campaign_detected ? "hot" : ""}">캠페인 확산 <b>${esc(s.campaign_spread)}</b></span>`;
 
     // early-warning banner
     const ew = $("#replay-ew");
@@ -851,7 +852,7 @@
     (R.ranked_vendors || []).forEach(v => items.push({
       type: "협력사", label: v.name, sub: `${v.status.replace(" — 즉시 조치", "").replace(" — 관측 공백", "")} · risk ${v.risk_score.toFixed(1)}`,
       go: () => { showView("overview"); selectVendor(v.vendor_id);
-        document.querySelector(`.vrow[data-vid="${v.vendor_id}"]`)?.scrollIntoView({ block: "center" }); },
+        document.querySelector(`.vrow[data-vid="${CSS.escape(v.vendor_id)}"]`)?.scrollIntoView({ block: "center" }); },
     }));
     (R.campaigns || []).forEach(c => items.push({
       type: "캠페인", label: c.campaign_id, sub: `${c.stealer_family} · ${c.affected_count}개 협력사`,
@@ -1079,7 +1080,7 @@
           <div class="inc-top">
             <span class="inc-vendor">${esc(i.vendor)}</span>
             <span class="st-pill st-${st.status}">${ST_KO[st.status]}</span>
-            <span class="inc-id">${esc(i.id)} · ${i.tier}차 · ${esc(i.criticality)}</span>
+            <span class="inc-id">${esc(i.id)} · ${esc(i.tier)}차 · ${esc(i.criticality)}</span>
           </div>
           <div class="inc-desc">${esc(i.stealer)} 감염(${esc(i.machine)}, ${i.age}일 전) ·
             내부망 유출: <code>${esc(catTxt)}</code></div>
@@ -1264,7 +1265,7 @@
       const v = e.data, bd = v.breakdown;
       b.appendChild(el("div", "dt-head",
         `<div><div class="dt-name">${esc(v.name)}</div>
-         <div class="dt-crit">${v.tier}차 · ${esc(v.criticality)} · ${esc(v.status)} · 신뢰도 ${Math.round(v.confidence.score*100)}%</div></div>
+         <div class="dt-crit">${esc(v.tier)}차 · ${esc(v.criticality)} · ${esc(v.status)} · 신뢰도 ${Math.round(v.confidence.score*100)}%</div></div>
          <div class="dt-score"><div class="n" style="color:${v.status.startsWith("CRITICAL") ? "var(--critical)" : "var(--ink)"}">${v.risk_score.toFixed(1)}</div><div class="l">RISK</div></div>`));
       b.appendChild(el("div", "section-t", "설명가능성 — 점수는 왜 이렇게 나왔나"));
       const total = v.risk_score || 1;
@@ -1348,10 +1349,10 @@
     const primary = (R.campaigns || [])[0];
 
     const vendorRows = crit.map(v =>
-      `<tr><td>${esc(v.name)}</td><td class="mono">${v.tier}차</td><td>${esc(v.criticality)}</td>
+      `<tr><td>${esc(v.name)}</td><td class="mono">${esc(v.tier)}차</td><td>${esc(v.criticality)}</td>
        <td class="mono">${v.risk_score.toFixed(1)}</td><td class="mono">${Math.round(v.confidence.score*100)}%</td></tr>`).join("");
     const mitreRows = (R.mitre_summary || []).slice(0, 8).map(m =>
-      `<tr><td class="mono">${esc(m.technique_id)}</td><td>${esc(m.name)}</td><td class="mono">${m.count}</td></tr>`).join("");
+      `<tr><td class="mono">${esc(m.technique_id)}</td><td>${esc(m.name)}</td><td class="mono">${esc(m.count)}</td></tr>`).join("");
     const iocRows = (R.iocs || []).slice(0, 8).map(i =>
       `<tr><td class="mono">${esc(i.type)}</td><td class="mono">${esc(i.value)}</td><td>${esc(i.context)}</td></tr>`).join("");
     const ev = R.evaluation || {};
