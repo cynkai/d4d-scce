@@ -10,6 +10,11 @@ FastAPI 백엔드 — report API + 정적 대시보드 서빙.
   GET /api/advisory/{vid}   통보문
   POST /api/refresh         합성 데모 갱신 (저장된 파트너 보고서 보존)
 
+이 서버는 인증이 없는 로컬 데모라 127.0.0.1에서만 연다. 그래서 모든 요청에 두 가지를 확인한다.
+  - Host가 localhost·*.localhost·127.0.0.1·[::1]이 아니면 403 (DNS 리바인딩으로 다른 사이트가 응답을 읽는 것 차단)
+  - GET·HEAD·OPTIONS가 아닌 요청이 다른 사이트에서 왔으면 403 (Sec-Fetch-Site가 cross-site·same-site이거나,
+    Origin이 Host와 다를 때. 방문한 웹페이지가 브라우저를 통해 /api/refresh를 대신 부르는 것 차단)
+
 실행:
   uvicorn api.server:app --reload   (프로젝트 루트에서)
   또는  ./run.sh
@@ -24,7 +29,9 @@ import os
 from pathlib import Path
 import sys
 
-from fastapi import FastAPI, HTTPException
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
@@ -37,6 +44,44 @@ sys.path.insert(0, ROOT)
 
 app = FastAPI(title="SCCE — 방산 공급망 자격증명 노출 조기경보")
 logger = logging.getLogger(__name__)
+
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _hostname(host: str) -> str:
+    """`127.0.0.1:8000` → `127.0.0.1`, `[::1]:8000` → `[::1]` (소문자)."""
+    host = host.strip().lower()
+    if host.startswith("["):
+        return host[: host.find("]") + 1] if "]" in host else host
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
+
+def _is_local_host(host: str) -> bool:
+    name = _hostname(host)
+    return name in LOCAL_HOSTS or name.endswith(".localhost")
+
+
+def _cross_site_write(request: Request) -> bool:
+    if request.method in SAFE_METHODS:
+        return False
+    if request.headers.get("sec-fetch-site") in {"cross-site", "same-site"}:
+        return True
+    origin = request.headers.get("origin")
+    if origin is None:
+        return False  # curl 같은 로컬 도구는 Origin을 보내지 않는다
+    parts = urlsplit(origin)
+    return parts.scheme not in {"http", "https"} or parts.netloc.lower() != request.headers.get("host", "").lower()
+
+
+@app.middleware("http")
+async def local_only(request: Request, call_next):
+    if not _is_local_host(request.headers.get("host", "")):
+        return JSONResponse({"detail": "이 서버는 localhost에서만 접속할 수 있습니다."}, status_code=403)
+    if _cross_site_write(request):
+        return JSONResponse({"detail": "다른 사이트에서 보낸 변경 요청은 받지 않습니다."}, status_code=403)
+    return await call_next(request)
 
 
 class InvalidReport(ValueError):
