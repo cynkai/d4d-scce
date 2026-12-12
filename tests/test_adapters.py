@@ -1,10 +1,11 @@
 """Adapter contract (was scripts/test_adapters.py): mock data keeps the schema fields."""
 from datetime import date
+from json import JSONDecodeError
 
 import pytest
 
 import stealthmole_client
-from adapters import BaseAdapter, MockAdapter, PartnerAdapter, get_adapter
+from adapters import BaseAdapter, MockAdapter, PartnerAdapter, PartnerDataError, get_adapter
 
 
 def test_mock_adapter_follows_the_schema():
@@ -20,6 +21,34 @@ def test_partner_adapter_interface_without_network():
     assert issubclass(PartnerAdapter, BaseAdapter)
     assert hasattr(PartnerAdapter, "check_connection")
     assert isinstance(get_adapter("partner"), PartnerAdapter)
+
+
+@pytest.mark.parametrize("load", [PartnerAdapter.load_leaks, PartnerAdapter.load_stealers])
+@pytest.mark.parametrize(("payload", "error"), [
+    ({"data": []}, "private-upstream-detail"),
+    (None, None),
+    ([], None),
+    ({"message": "private-upstream-detail"}, None),
+    ({"data": {}}, None),
+    ({"data": ["private-upstream-detail"]}, None),
+])
+def test_partner_rejects_failed_or_malformed_feed(monkeypatch, load, payload, error):
+    monkeypatch.setattr(stealthmole_client, "search_domain", lambda *a, **kw: (payload, error))
+    domain = "private-scope.example"
+    with pytest.raises(PartnerDataError) as exc:
+        load(PartnerAdapter(domains=[domain]))
+    assert "private-upstream-detail" not in str(exc.value)
+    assert domain not in str(exc.value)
+
+
+def test_partner_rejects_undecodable_response(monkeypatch):
+    def bad_response(*args, **kwargs):
+        raise JSONDecodeError("private-upstream-detail", "", 0)
+
+    monkeypatch.setattr(stealthmole_client, "search_domain", bad_response)
+    with pytest.raises(PartnerDataError) as exc:
+        PartnerAdapter(domains=["example.test"]).load_leaks()
+    assert "private-upstream-detail" not in str(exc.value)
 
 
 @pytest.mark.parametrize("retained_day", ["2026-12-01", "2026-12-02"])

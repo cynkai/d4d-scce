@@ -29,7 +29,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 
-from adapters import get_adapter                       # noqa: E402
+from adapters import PartnerDataError, get_adapter     # noqa: E402
 from report_dates import REPORT_DATE, observed_by      # noqa: E402
 from matcher import (attribute_leaks, attribute_stealers, build_domain_index,  # noqa: E402
                      detect_lookalikes, group_by_vendor, link_identities, vendor_scopes)
@@ -492,4 +492,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", default="mock", choices=["mock", "partner"])
     args = ap.parse_args()
-    run(args.source)
+    try:
+        run(args.source)
+    except PartnerDataError as error:
+        ap.exit(1, f"{error} 보고서를 갱신하지 않았습니다.\n")
