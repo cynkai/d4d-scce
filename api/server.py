@@ -20,13 +20,17 @@ FastAPI 백엔드 — report API + 정적 대시보드 서빙.
   또는  ./run.sh
 """
 
+import asyncio
 from dataclasses import dataclass
 from datetime import date
+import errno
+from hashlib import sha256
 import json
 import logging
 import math
 import os
 from pathlib import Path
+import stat
 import sys
 
 from urllib.parse import urlsplit
@@ -199,11 +203,57 @@ def index():
 
 
 class DashboardFiles(StaticFiles):
-    async def get_response(self, path: str, scope: Scope) -> Response:
-        response = await super().get_response(path, scope)
-        if path == "report_data.js":
-            response.headers["Cache-Control"] = "no-store"
+    def __init__(self, directory: str | Path, *, data_dir: Path):
+        super().__init__(directory=directory)
+        self.web_dir = Path(directory)
+        self.data_dir = data_dir
+
+    def _snapshot_bytes(self) -> bytes:
+        from src.report_storage import managed_snapshot_bytes
+
+        def open_regular(path: str, flags: int) -> int:
+            return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+        # Retry if publication replaces the legacy name between its confined lookup and open.
+        for _ in range(2):
+            managed = managed_snapshot_bytes(self.data_dir, self.web_dir)
+            if managed is not None:
+                return managed
+            path, expected = self.lookup_path("report_data.js")
+            if expected is None or not stat.S_ISREG(expected.st_mode):
+                continue
+            try:
+                with open(path, "rb", opener=open_regular) as stream:
+                    if os.path.samestat(expected, os.fstat(stream.fileno())):
+                        return stream.read()
+            except OSError as error:
+                if error.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.EISDIR):
+                    raise
+        raise FileNotFoundError("report_data.js")
+
+    def _snapshot_response(self, scope: Scope) -> Response:
+        try:
+            content = self._snapshot_bytes()
+        except FileNotFoundError:
+            raise HTTPException(404, headers={"Cache-Control": "no-store"}) from None
+        except PermissionError:
+            raise HTTPException(401, headers={"Cache-Control": "no-store"}) from None
+        # The pointer can change immediately after open. Derive body and headers from one read.
+        headers = {"Cache-Control": "no-store", "ETag": f'"{sha256(content).hexdigest()}"'}
+        request_headers = Request(scope).headers
+        response = Response(
+            content if scope["method"] == "GET" else b"",
+            media_type="text/javascript",
+            headers={**headers, "Content-Length": str(len(content)), "Accept-Ranges": "none"},
+        )
+        if request_headers.get("if-none-match") == "*" or self.is_not_modified(response.headers, request_headers):
+            return Response(status_code=304, headers=headers)
         return response
 
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        if path == "report_data.js" and scope["method"] in {"GET", "HEAD"}:
+            return await asyncio.to_thread(self._snapshot_response, scope)
+        return await super().get_response(path, scope)
 
-app.mount("/", DashboardFiles(directory=WEB), name="web")
+
+app.mount("/", DashboardFiles(WEB, data_dir=Path(DATA).parent), name="web")
