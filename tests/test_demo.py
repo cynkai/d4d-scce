@@ -12,6 +12,7 @@ import pytest
 import generate_synthetic as gen
 import pipeline
 import stealthmole_client
+from adapters import PartnerDataError
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SYN = os.path.join(ROOT, "data", "synthetic")
@@ -49,6 +50,37 @@ def test_partner_report_identifies_observation_source(monkeypatch):
     assert report["meta"]["source"] == "partner"
     assert report["meta"]["data_scope"] == "파트너 관측 데이터"
     assert report["evaluation"] is None
+
+
+def test_partial_partner_run_preserves_report_pair_until_successful_empty_run(monkeypatch, tmp_path):
+    monkeypatch.setattr(pipeline, "__file__", str(tmp_path / "pipeline.py"))
+    domain = "observation.example"
+    empty = ({"data": []}, None)
+    observation = {"leaked_date": "2026-06-01", "domain": domain}
+    responses = {"cl": ({"data": [observation]}, None), "cds": empty}
+    monkeypatch.setattr(stealthmole_client, "search_domain",
+                        lambda service, *args, **kw: responses[service])
+    saved = pipeline.run("partner", domains=[domain])
+    assert saved["kpis"]["total_observed_credentials"] == 1
+    report_path = tmp_path / "data" / "report.json"
+    snapshot_path = tmp_path / "web" / "report_data.js"
+    old_report, old_snapshot = report_path.read_bytes(), snapshot_path.read_bytes()
+
+    second = {"leaked_date": "2026-06-02", "domain": domain}
+    responses["cl"] = ({"data": [observation, second]}, None)
+    responses["cds"] = (None, "unavailable")
+    with pytest.raises(PartnerDataError):
+        pipeline.run("partner", domains=[domain])
+    assert report_path.read_bytes() == old_report
+    assert snapshot_path.read_bytes() == old_snapshot
+
+    responses.update(cl=empty, cds=empty)
+    refreshed = pipeline.run("partner", domains=[domain])
+    assert refreshed["kpis"]["total_observed_credentials"] == 0
+    assert refreshed["meta"]["source"] == "partner"
+    assert json.loads(report_path.read_bytes()) == refreshed
+    script = snapshot_path.read_text(encoding="utf-8")
+    assert json.loads(script.removeprefix("window.__REPORT__ = ").removesuffix(";")) == refreshed
 
 
 def test_failed_snapshot_staging_preserves_previous_report(monkeypatch, tmp_path):

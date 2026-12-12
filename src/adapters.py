@@ -14,6 +14,7 @@ import json
 import os
 from datetime import date
 
+import stealthmole_client as sm
 from report_dates import observed_by
 
 
@@ -37,6 +38,10 @@ class MockAdapter(BaseAdapter):
     def load_vendors(self):  return self._load("vendors.json")
     def load_leaks(self):    return self._load("leaked_credentials.json")
     def load_stealers(self): return self._load("stealer_logs.json")
+
+
+class PartnerDataError(RuntimeError):
+    """A partner feed failed or did not return a usable result list."""
 
 
 class PartnerAdapter(BaseAdapter):
@@ -73,17 +78,24 @@ class PartnerAdapter(BaseAdapter):
 
     def check_connection(self):
         """실제 StealthMole API 연결/인증 증명 (PII 없음, /user/quotas 헬스체크)."""
-        import stealthmole_client as sm
         return sm.check_quota()
 
+    def _load_rows(self, service, domain):
+        try:
+            response, error = sm.search_domain(service, domain, limit=self.limit)
+        except ValueError:
+            raise PartnerDataError(f"파트너 {service.upper()} 응답을 해석할 수 없습니다.") from None
+        if error is not None:
+            raise PartnerDataError(f"파트너 {service.upper()} 조회에 실패했습니다.")
+        rows = response.get("data") if isinstance(response, dict) else None
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise PartnerDataError(f"파트너 {service.upper()} 응답의 데이터 목록 형식이 잘못되었습니다.")
+        return rows
+
     def load_leaks(self):
-        import stealthmole_client as sm
         out, rid = [], 0
         for domain in self._domains():
-            data, error = sm.search_domain("cl", domain, limit=self.limit)
-            if error:
-                continue
-            for item in (data or {}).get("data", []):
+            for item in self._load_rows("cl", domain):
                 first_seen = sm.to_iso_date(item.get("leaked_date"))
                 if self.as_of is not None and not observed_by(first_seen, self.as_of):
                     continue
@@ -99,13 +111,9 @@ class PartnerAdapter(BaseAdapter):
         return out
 
     def load_stealers(self):
-        import stealthmole_client as sm
         out = {}  # machine_id -> log dict (CDS는 자격증명 단위 flat 목록이라 단말 기준으로 재조립)
         for domain in self._domains():
-            data, error = sm.search_domain("cds", domain, limit=self.limit)
-            if error:
-                continue
-            for item in (data or {}).get("data", []):
+            for item in self._load_rows("cds", domain):
                 machine = item.get("computername") or item.get("id", "UNKNOWN")
                 infection_date = sm.to_iso_date(item.get("leakeddate") or item.get("regdate"))
                 if self.as_of is not None and not observed_by(infection_date, self.as_of):
