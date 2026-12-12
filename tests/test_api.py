@@ -9,7 +9,7 @@ import pipeline
 from api import server
 from api.server import app
 
-client = TestClient(app)
+client = TestClient(app, base_url="http://127.0.0.1:8000")
 
 
 def test_report_and_vendor_endpoints():
@@ -202,3 +202,47 @@ def test_refresh_preserves_existing_files(refresh_files, original, saved_snapsho
     assert response.status_code == status
     assert (report.read_bytes() if report.exists() else None) == original
     assert (snapshot.read_bytes() if snapshot.exists() else None) == saved_snapshot
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1:8000", "localhost:8000", "[::1]:8000", "scce.localhost", "LOCALHOST"])
+def test_local_hosts_are_served(host):
+    assert client.get("/api/report", headers={"host": host}).status_code == 200
+
+
+@pytest.mark.parametrize("host", ["evil.example", "evil.example:8000", "127.0.0.1.evil.example", "localhost.evil.example", ""])
+@pytest.mark.parametrize("path", ["/", "/api/report", "/report_data.js"])
+def test_non_local_host_is_refused_before_any_handler(host, path):
+    # DNS 리바인딩: 다른 사이트의 이름이 127.0.0.1을 가리키게 해도 Host는 그 사이트 이름 그대로 온다.
+    response = client.get(path, headers={"host": host})
+    assert response.status_code == 403
+    assert "localhost" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("headers", [
+    pytest.param({"sec-fetch-site": "cross-site"}, id="cross-site"),
+    pytest.param({"sec-fetch-site": "same-site"}, id="same-site"),
+    pytest.param({"origin": "https://evil.example"}, id="foreign-origin"),
+    pytest.param({"origin": "http://127.0.0.1:9999"}, id="other-local-port"),
+    pytest.param({"origin": "null"}, id="opaque-origin"),
+])
+def test_cross_site_refresh_is_refused_without_touching_files(refresh_files, headers):
+    report, snapshot = refresh_files
+    response = client.post("/api/refresh", headers=headers)
+    assert response.status_code == 403
+    assert not report.exists() and not snapshot.exists()
+
+
+@pytest.mark.parametrize("headers", [
+    pytest.param({}, id="local-tool-without-origin"),
+    pytest.param({"origin": "http://127.0.0.1:8000", "sec-fetch-site": "same-origin"}, id="same-origin"),
+    pytest.param({"sec-fetch-site": "none"}, id="user-initiated"),
+])
+def test_same_origin_or_local_refresh_still_runs(refresh_files, headers):
+    report, snapshot = refresh_files
+    assert client.post("/api/refresh", headers=headers).status_code == 200
+    assert report.exists() and snapshot.exists()
+
+
+def test_cross_site_reads_are_not_blocked_by_the_write_check():
+    # 읽기는 브라우저의 동일 출처 정책이 막는다. 다른 사이트의 링크로 대시보드를 여는 것은 허용.
+    assert client.get("/", headers={"sec-fetch-site": "cross-site"}).status_code == 200
