@@ -9,7 +9,7 @@
 | **트랙** | Track 2 · OSINT & Defense Intelligence |
 | **문제** | #12 방산 공급망 자격증명 노출 조기경보 (StealthMole 앵커) |
 | **평가** (합성 데이터) | 무작위 세계 200개에서 배경 잡음이 낮을 때 정밀도 **76%**, 재현율 **91%** · 높을 때 정밀도 **30%**, 재현율 **90%** · 데모 리드타임 **8일** (무작위 캠페인 중앙값 2일) → [docs/EVALUATION.md](docs/EVALUATION.md) |
-| **실행 환경** | 오프라인 완주 가능 (외부 의존성 0, CDN 불요) — `./run.sh` 또는 `python3 pipeline.py` |
+| **실행 환경** | 오프라인 완주 가능 (외부 의존성 0, CDN 불요) — `./run.sh` 또는 `web/login.html` 열기 |
 | **검증** | `python -m pytest` (CI 포함) · `python3 scripts/verify_demo.py` · `python3 scripts/robustness_eval.py` |
 
 ---
@@ -70,13 +70,12 @@
 ## 빠른 실행
 
 ```bash
-# 1) 원커맨드 (데이터 생성 → 파이프라인 → 대시보드 서버)
+# 1) 저장된 보고서로 대시보드 서버 시작
 ./run.sh
 #   → http://127.0.0.1:8000
 
 # 2) 서버 없이 (오프라인, 인터넷 불요)
-python3 scripts/generate_synthetic.py
-python3 pipeline.py
+python3 pipeline.py --init-demo
 open web/login.html      # 로그인 → 대시보드 (더블클릭도 동작)
 ```
 
@@ -100,9 +99,14 @@ open web/login.html      # 로그인 → 대시보드 (더블클릭도 동작)
 통보문의 대상·제목·본문이 누락되면 HTTP 503을 반환합니다. 이때는 해당 출처의 정상 보고서 파일을 복원하세요.
 정상 보고서에서 요청한 협력사나 통보문을 찾을 수 없을 때는 HTTP 404를 반환합니다.
 
-기존 보고서를 그대로 열 때는 `web/login.html`을 열거나
-`python3 -m uvicorn api.server:app --host 127.0.0.1 --port 8000`으로 서버만 시작합니다.
-`./run.sh`는 기존 보고서를 합성 데모로 교체합니다. `POST /api/refresh`는 저장된 보고서와
+`./run.sh`와 `python3 pipeline.py --init-demo`는 보고서와 오프라인 스냅샷 중 하나라도 있으면 두 경로를 그대로 둡니다.
+두 파일이 모두 없으면 `data/synthetic/`의 자료로 데모 보고서와 스냅샷을 만듭니다. 보고서만 있으면
+`./run.sh`로 서버에서 열고, 스냅샷만 있으면 `web/login.html`로 오프라인에서 열 수 있습니다.
+**합성 입력이 없어 기본 데모를 복원하거나 기존 자료를 기본 데모로 교체하려면** `./run.sh --rebuild-demo`를 실행합니다. 합성 입력 파일, 보고서, 스냅샷을
+기본 데모로 덮어쓰고 검증한 뒤 서버를 시작합니다.
+`python3 pipeline.py`를 인자 없이 직접 실행하면 현재 합성 입력으로 두 출력 파일을 다시 씁니다.
+
+`POST /api/refresh`는 저장된 보고서와
 스냅샷의 출처가 모두 `mock`이면 기본 합성 자료로 갱신합니다. 두 파일이 모두 없으면 새로 만들고,
 합성 보고서만 있으면 스냅샷도 복원합니다. 파트너 자료, 출처를 알 수 없는 자료, 단독 스냅샷은
 그대로 두고 HTTP 409를 반환합니다. 파일을 읽을 수 없거나 형식이 손상된 경우에는 HTTP 503을 반환합니다.

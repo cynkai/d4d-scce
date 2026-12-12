@@ -8,6 +8,7 @@
 
 사용:
   python pipeline.py                       # mock(합성) 데이터
+  python pipeline.py --init-demo           # 저장된 보고서와 스냅샷이 모두 없을 때만 생성
   python pipeline.py --source partner       # StealthMole (.env 의 키로 인증, CLI 인자로 키를 받지 않음)
 
 산출:
@@ -84,6 +85,21 @@ def _check_demo_outputs(report_path: Path, snapshot_path: Path) -> None:
     if not (script.startswith(_SNAPSHOT_PREFIX) and script.endswith(";")):
         raise DemoRefreshUnavailable("오프라인 스냅샷의 형식을 확인할 수 없습니다.")
     _require_mock_source(script[len(_SNAPSHOT_PREFIX):-1], snapshot_path)
+
+
+def initialize_demo(data_dir: Path, web_dir: Path) -> bool:
+    """Create the demo on first launch. Either saved file is enough to skip initialization."""
+    def has_saved_output() -> bool:
+        return os.path.lexists(data_dir / "report.json") or os.path.lexists(web_dir / "report_data.js")
+
+    if has_saved_output():
+        return False
+    with _report_write_lock(data_dir):
+        # Another report writer may have finished while the launcher waited.
+        if has_saved_output():
+            return False
+        _publish_report_files(run("mock", write=False), data_dir, web_dir)
+    return True
 
 
 def refresh_demo(data_dir: Path, web_dir: Path) -> None:
@@ -490,9 +506,19 @@ def _print_summary(report, ranked, campaigns):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--source", default="mock", choices=["mock", "partner"])
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--source", default="mock", choices=["mock", "partner"])
+    mode.add_argument("--init-demo", action="store_true", help="저장된 보고서와 스냅샷이 모두 없을 때만 합성 보고서를 생성합니다.")
     args = ap.parse_args()
-    try:
-        run(args.source)
-    except PartnerDataError as error:
-        ap.exit(1, f"{error} 보고서를 갱신하지 않았습니다.\n")
+    if args.init_demo:
+        root = Path(__file__).parent
+        try:
+            created = initialize_demo(root / "data", root / "web")
+        except (OSError, ValueError, sqlite3.Error) as error:
+            ap.exit(1, f"합성 보고서를 초기화할 수 없습니다 ({error}).\n")
+        print("합성 보고서와 오프라인 스냅샷을 생성했습니다." if created else "저장된 보고서 또는 스냅샷이 있어 초기화를 건너뜁니다.")
+    else:
+        try:
+            run(args.source)
+        except PartnerDataError as error:
+            ap.exit(1, f"{error} 보고서를 갱신하지 않았습니다.\n")
