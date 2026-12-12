@@ -8,6 +8,7 @@ SCCE는 해커톤 프로토타입이다. **합성 데이터로 내 컴퓨터에�
 |---|---|---|
 | 내가 방문한 웹사이트가 DNS 리바인딩으로 대시보드나 `/api/*` 응답을 읽기 | 모든 요청의 `Host`가 `localhost`·`*.localhost`·`127.0.0.1`·`[::1]`이 아니면 403 (`api/server.py` `local_only`) | `tests/test_api.py` `test_non_local_host_is_refused_before_any_handler` |
 | 웹사이트가 내 브라우저를 통해 `POST /api/refresh`를 불러 파이프라인을 다시 돌리게 하기(CSRF) | GET·HEAD·OPTIONS가 아닌 요청은 `Sec-Fetch-Site`가 `cross-site`·`same-site`이거나 `Origin`이 `Host`와 다르면 파일을 건드리기 전에 403. `Origin`을 보내지 않는 로컬 도구(curl 등)는 통과 | `tests/test_api.py` `test_cross_site_refresh_is_refused_without_touching_files` |
+| 보고서에 들어간 문자열·값(업체 차수, 캠페인 신뢰도 등)이 대시보드에서 마크업이나 스크립트로 실행 | 화면은 보고서 값을 HTML에 넣기 전에 `esc()`(`& < > " '` 이스케이프)를 거치고, 선택자에 넣는 업체 ID는 `CSS.escape()`를 거친다 (`web/app.js`) | `scripts/verify_report_escaping.py` (CI browser-smoke) |
 
 ## 막지 않는 것 (범위 밖)
 

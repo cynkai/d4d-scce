@@ -59,3 +59,5 @@ jobs:
         run: python scripts/verify_stix_export.py
       - name: Report source disclosure regression
         run: python scripts/verify_report_source.py
+      - name: Report value escaping regression
+        run: python scripts/verify_report_escaping.py
