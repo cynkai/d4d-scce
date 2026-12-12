@@ -1343,10 +1343,27 @@
     return `${counts} · ${difference} (${rate})`;
   }
 
+  function networkHostType(value) {
+    if (typeof value !== "string" || !value || /[^\p{L}\p{M}\p{N}.\-]/u.test(value)) return null;
+    if (/^[\d.]+$/.test(value)) {
+      const parts = value.split(".");
+      return parts.length === 4 && parts.every(p => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255)
+        ? "ipv4" : null;
+    }
+    // URL converts internationalized names to ASCII without performing a lookup.
+    let host;
+    try { host = new URL("http://" + value).hostname.replace(/\.$/, ""); }
+    catch { return null; }
+    const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+    return host.length <= 253 && !/^[\d.]+$/.test(host) && host.split(".").every(part => label.test(part))
+      ? "domain" : null;
+  }
+
   function renderBrief() {
     const R = REPORT, k = R.kpis, rp = R.replay || {};
     const crit = R.ranked_vendors.filter(v => v.status.startsWith("CRITICAL"));
     const primary = (R.campaigns || [])[0];
+    const campaignHost = networkHostType(primary?.c2_host) ? primary.c2_host : null;
 
     const vendorRows = crit.map(v =>
       `<tr><td>${esc(v.name)}</td><td class="mono">${esc(v.tier)}차</td><td>${esc(v.criticality)}</td>
@@ -1363,7 +1380,7 @@
     const f1 = ac.ground_truth === 0 && ac.detected === 0 ? null : ac.f1;
 
     const summary = primary
-      ? `동일 C2(<b>${esc(primary.c2_host)}</b>)와 동일 인포스틸러(<b>${esc(primary.stealer_family)}</b>)를 이용한 ` +
+      ? (campaignHost ? `동일 C2(<b>${esc(campaignHost)}</b>)와 동일 인포스틸러(<b>${esc(primary.stealer_family)}</b>)를 이용한 ` : "") +
         `<b>조율된 공급망 캠페인</b>이 방산 협력사 <b>${primary.affected_count}개사</b>에서 확인되었다. ` +
         `현재 활성 침해 <b>${k.active_compromises}건</b>, CRITICAL 등급 협력사 <b>${k.critical_count}개사</b>가 즉시 조치 대상이다. ` +
         `판정 규칙은 <b>최근 스틸러 감염 + HIGH 크리덴셜 + 동일 C2/스틸러 상관</b>이다.`
@@ -1384,7 +1401,7 @@
         <p>${summary}</p>
 
         <h3>2. 위협 평가</h3>
-        <p>${primary ? esc(primary.note) + " " : ""}${timing}</p>
+        <p>${campaignHost ? esc(primary.note) + " " : primary ? "대표 캠페인의 C2 주소를 확인할 수 없다. " : ""}${timing}</p>
 
         <h3>3. 성능 검증${R.meta.source === "mock" && R.evaluation ? " (합성 정답셋 · 나이브 베이스라인 대조)" : ""}</h3>
         ${R.evaluation ? `<div class="eval-grid">
@@ -1418,9 +1435,9 @@
 
         <h3>8. 권고 사항</h3>
         <ul>
-          <li>CRITICAL 협력사 대상 유출 계정(VPN·SSO·클라우드·코드저장소) 즉시 초기화 및 세션 강제 만료.</li>
-          <li>감염 단말 네트워크 격리·포렌식 확보, 동일 스틸러 IOC 기반 사내 스윕.</li>
-          <li>식별된 C2(${primary ? esc(primary.c2_host) : "-"}) 경계 차단 및 소급 접근로그 조사.</li>
+          ${crit.length ? "<li>CRITICAL 협력사 대상 유출 계정(VPN·SSO·클라우드·코드저장소) 즉시 초기화 및 세션 강제 만료.</li>" : ""}
+          ${k.active_compromises > 0 ? "<li>활성 침해 단말의 네트워크 격리 및 포렌식 증거 확보. 스틸러 지표가 확인되면 내부 로그에서 같은 지표 조사.</li>" : ""}
+          ${campaignHost ? `<li>식별된 C2(${esc(campaignHost)}) 경계 차단 및 소급 접근로그 조사.</li>` : ""}
           <li>1·2차 협력사 전수 대상 자격증명 노출 모니터링 상시화(조기경보 유지).</li>
         </ul>
         ${R.meta.source === "mock" ? `<p style="color:var(--ink-faint);font-size:11px;margin-top:20px">
@@ -1458,9 +1475,7 @@
         <td class="cnt">${r.count}</td></tr>`).join("");
   }
 
-  const stixExports = new WeakMap();
-
-  function stixUuid() {
+  function uuid4() {
     if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
@@ -1478,39 +1493,40 @@
 
   function genExport(kind) {
     const iocs = REPORT.iocs || [];
-    const hosts = iocs.filter(i => i?.type === "domain" || i?.type === "ipv4").map(i => i.value);
-    const fams = iocs.filter(i => i?.type === "malware_family").map(i => i.value);
+    const eligible = iocs.filter(i => (i?.type === "domain" || i?.type === "ipv4") && networkHostType(i.value) === i.type);
+    if (!eligible.length) return "";
+    const hosts = eligible.map(i => i.value);
     if (kind === "sigma") {
+      const fams = iocs.filter(i => i?.type === "malware_family" && typeof i.value === "string" &&
+        i.value.trim() && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(i.value)).map(i => i.value);
+      const quote = value => "'" + value.replaceAll("'", "''") + "'";
+      const description = "SCCE 보고서의 네트워크 지표와 일치하는 프록시 통신" +
+        (fams.length ? ". 관측 스틸러: " + fams.join(", ") : "");
       return `title: 방산 공급망 인포스틸러 C2 통신 탐지
-id: scce-${Date.now().toString(16)}
+id: ${uuid4()}
 status: experimental
-description: SCCE 조기경보에서 식별된 공급망 캠페인 C2/스틸러 지표
+description: ${quote(description)}
 logsource:
   category: proxy
 detection:
   selection_c2:
     dst_host:
-${hosts.map(h => "      - '" + h + "'").join("\n")}
+${hosts.map(h => "      - " + quote(h)).join("\n")}
   condition: selection_c2
 falsepositives:
   - 정상 CDN 오탐 가능 — 협력사 자산 컨텍스트로 검증
-level: high
-tags:
-${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
+level: high`;
     }
     if (kind === "blocklist") {
       return "# SCCE C2/exfil 차단 리스트\n# 기준일 " + REPORT.meta.generated_today + "\n" +
-        hosts.map(h => h).join("\n");
+        hosts.join("\n");
     }
     if (kind === "stix") {
-      if (stixExports.has(REPORT)) return stixExports.get(REPORT);
       const created = stixDate(REPORT.meta.generated_today);
-      const eligible = iocs.filter(i => (i?.type === "domain" || i?.type === "ipv4") &&
-        typeof i.value === "string" && i.value.trim() !== "" && !/[\u0000-\u001f\u007f]/.test(i.value));
-      if (!created || !eligible.length) return "";
+      if (!created) return "";
       const objs = eligible.map(i => ({
         type: "indicator", spec_version: "2.1",
-        id: "indicator--" + stixUuid(),
+        id: "indicator--" + uuid4(),
         created, modified: created,
         valid_from: stixDate(i.first_seen) || created,
         name: i.value,
@@ -1520,22 +1536,22 @@ ${fams.map(f => "  - attack.stealer." + f.toLowerCase()).join("\n")}`;
         indicator_types: ["malicious-activity"],
         ...(REPORT.meta.source === "mock" ? { labels: ["synthetic"] } : {}),
       }));
-      const output = JSON.stringify({ type: "bundle", id: "bundle--" + stixUuid(), objects: objs }, null, 2);
-      stixExports.set(REPORT, output);
-      return output;
+      return JSON.stringify({ type: "bundle", id: "bundle--" + uuid4(), objects: objs }, null, 2);
     }
     return "";
   }
 
   function initIocExports() {
     const preview = $("#export-pre"), copy = $("#export-copy"), download = $("#stix-download");
+    const exports = new Map();
     document.querySelectorAll("[data-export]").forEach(btn =>
       btn.addEventListener("click", () => {
         const kind = btn.dataset.export;
-        const content = genExport(kind);
-        preview.textContent = content || (stixDate(REPORT.meta.generated_today)
-          ? "내보낼 도메인 또는 IPv4 지표가 없습니다."
-          : "보고서 기준일을 확인할 수 없어 STIX 파일을 만들 수 없습니다.");
+        if (!exports.has(kind)) exports.set(kind, genExport(kind));
+        const content = exports.get(kind);
+        preview.textContent = content || (kind === "stix" && !stixDate(REPORT.meta.generated_today)
+          ? "보고서 기준일을 확인할 수 없어 STIX 파일을 만들 수 없습니다."
+          : "내보낼 도메인 또는 IPv4 지표가 없습니다.");
         copy.disabled = !content;
         download.hidden = kind !== "stix" || !content;
         if (!download.hidden && !download.hasAttribute("href")) {
