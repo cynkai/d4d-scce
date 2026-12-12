@@ -22,24 +22,20 @@ from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
-import shutil
 import sqlite3
 from statistics import median
 import sys
-from tempfile import TemporaryDirectory
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 
 from adapters import PartnerDataError, get_adapter     # noqa: E402
+from report_storage import SNAPSHOT_PREFIX, publish_report_files, saved_output_exists  # noqa: E402
 from report_dates import REPORT_DATE, observed_by      # noqa: E402
 from matcher import (attribute_leaks, attribute_stealers, build_domain_index,  # noqa: E402
                      detect_lookalikes, group_by_vendor, link_identities, vendor_scopes)
 from scoring import score_vendor, classify  # noqa: E402
 from recommender import build_advisory                 # noqa: E402
 import mitre, ioc, correlation, enrich, replay, siem, forecast, evaluation  # noqa: E402
-
-
-_SNAPSHOT_PREFIX = "window.__REPORT__ = "
 
 
 class DemoRefreshConflict(Exception):
@@ -70,27 +66,28 @@ def _check_demo_outputs(report_path: Path, snapshot_path: Path) -> None:
     try:
         contents = report_path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        if report_path.is_symlink():
+        if saved_output_exists(report_path, report_path.parent):
             raise
-        if os.path.lexists(snapshot_path):
+        if saved_output_exists(snapshot_path, report_path.parent):
             raise DemoRefreshConflict("report.json이 없어 기존 오프라인 스냅샷을 보존했습니다.") from None
         return
     _require_mock_source(contents, report_path)
     try:
         script = snapshot_path.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
-        if snapshot_path.is_symlink():
+        if saved_output_exists(snapshot_path, report_path.parent):
             raise
         return
-    if not (script.startswith(_SNAPSHOT_PREFIX) and script.endswith(";")):
+    if not (script.startswith(SNAPSHOT_PREFIX) and script.endswith(";")):
         raise DemoRefreshUnavailable("오프라인 스냅샷의 형식을 확인할 수 없습니다.")
-    _require_mock_source(script[len(_SNAPSHOT_PREFIX):-1], snapshot_path)
+    _require_mock_source(script[len(SNAPSHOT_PREFIX):-1], snapshot_path)
 
 
 def initialize_demo(data_dir: Path, web_dir: Path) -> bool:
     """Create the demo on first launch. Either saved file is enough to skip initialization."""
     def has_saved_output() -> bool:
-        return os.path.lexists(data_dir / "report.json") or os.path.lexists(web_dir / "report_data.js")
+        return (saved_output_exists(data_dir / "report.json", data_dir) or
+                saved_output_exists(web_dir / "report_data.js", data_dir))
 
     if has_saved_output():
         return False
@@ -98,7 +95,7 @@ def initialize_demo(data_dir: Path, web_dir: Path) -> bool:
         # Another report writer may have finished while the launcher waited.
         if has_saved_output():
             return False
-        _publish_report_files(run("mock", write=False), data_dir, web_dir)
+        publish_report_files(run("mock", write=False), data_dir, web_dir)
     return True
 
 
@@ -107,49 +104,14 @@ def refresh_demo(data_dir: Path, web_dir: Path) -> None:
     try:
         with _report_write_lock(data_dir):
             _check_demo_outputs(data_dir / "report.json", web_dir / "report_data.js")
-            _publish_report_files(run("mock", write=False), data_dir, web_dir)
+            publish_report_files(run("mock", write=False), data_dir, web_dir)
     except (OSError, ValueError, RecursionError, sqlite3.Error) as error:
         raise DemoRefreshUnavailable("보고서 파일을 읽거나 갱신할 수 없습니다.") from error
 
 
 def _write_report_files(report, data_dir, web_dir):
     with _report_write_lock(data_dir):
-        _publish_report_files(report, data_dir, web_dir)
-
-
-def _publish_report_files(report, data_dir, web_dir):
-    web_dir.mkdir(parents=True, exist_ok=True)
-    with (
-        TemporaryDirectory(dir=data_dir, prefix=".report-") as data_stage,
-        TemporaryDirectory(dir=web_dir, prefix=".report-") as web_stage,
-    ):
-        report_path = data_dir / "report.json"
-        snapshot_path = web_dir / "report_data.js"
-        staged_report = Path(data_stage) / report_path.name
-        staged_snapshot = Path(web_stage) / snapshot_path.name
-        staged_report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-        staged_snapshot.write_text(
-            _SNAPSHOT_PREFIX + json.dumps(report, ensure_ascii=False) + ";", encoding="utf-8"
-        )
-        previous_snapshot = Path(web_stage) / "previous.js"
-        try:
-            shutil.copy2(snapshot_path, previous_snapshot)
-        except FileNotFoundError:
-            pass
-        for staged, destination in ((staged_report, report_path), (staged_snapshot, snapshot_path)):
-            try:
-                shutil.copymode(destination, staged)
-            except FileNotFoundError:
-                pass
-        staged_snapshot.replace(snapshot_path)
-        try:
-            staged_report.replace(report_path)
-        except OSError:
-            if previous_snapshot.exists():
-                previous_snapshot.replace(snapshot_path)
-            else:
-                snapshot_path.unlink()
-            raise
+        publish_report_files(report, data_dir, web_dir)
 
 
 def _pct(ev, section, key):

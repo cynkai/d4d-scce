@@ -150,6 +150,67 @@ def refresh_files(tmp_path, monkeypatch):
     return data / "report.json", web / "report_data.js"
 
 
+@pytest.fixture
+def snapshot_mount(refresh_files, monkeypatch):
+    report, snapshot = refresh_files
+    mount = next(route for route in app.routes if route.name == "web")
+    files = server.DashboardFiles(snapshot.parent, data_dir=report.parent)
+    monkeypatch.setattr(mount, "app", files)
+    return files
+
+
+def test_published_snapshot_served_from_same_generation_as_api(refresh_files, snapshot_mount):
+    report, snapshot = refresh_files
+    old_etag = None
+    for revision in ("이전", "새 보고서"):
+        saved = {**EMPTY_REPORT, "revision": revision}
+        pipeline._write_report_files(saved, report.parent, snapshot.parent)
+        url = "/report_data.js?v=20"
+        response = client.get(url, headers={"If-None-Match": old_etag} if old_etag else {})
+        assert response.status_code == 200
+        assert response.content == snapshot.read_bytes()
+        assert json.loads(response.text.removeprefix("window.__REPORT__ = ").removesuffix(";")) == saved
+        assert client.get("/api/report").json() == saved
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["content-type"].startswith("text/javascript")
+        old_etag = response.headers["etag"]
+        assert client.get(url, headers={"If-None-Match": old_etag}).status_code == 304
+        head = client.head(url)
+        assert head.status_code == 200 and head.content == b""
+        assert int(head.headers["content-length"]) == len(response.content)
+        assert head.headers["etag"] == old_etag
+
+    assert client.post(url).status_code == 405
+    (snapshot.parent / "other.js").symlink_to(snapshot.resolve())
+    assert client.get("/other.js").status_code == 404
+    assert client.get("/.report-store/current/report_data.js").status_code == 404
+    snapshot.resolve().unlink()
+    assert client.get(url).status_code == 404
+
+
+@pytest.mark.parametrize("after_stat", [False, True], ids=["before-lookup", "after-legacy-stat"])
+def test_first_publication_during_static_snapshot_lookup(refresh_files, snapshot_mount, monkeypatch, after_stat):
+    report, snapshot = refresh_files
+    saved = {**EMPTY_REPORT, "revision": "published during GET"}
+    report.write_text(json.dumps(EMPTY_REPORT), encoding="utf-8")
+    snapshot.write_text(f"window.__REPORT__ = {json.dumps(EMPTY_REPORT)};", encoding="utf-8")
+    lookup_path = snapshot_mount.lookup_path
+
+    def racing_lookup(path):
+        if after_stat:
+            result = lookup_path(path)
+            assert result[1] is not None
+        pipeline._write_report_files(saved, report.parent, snapshot.parent)
+        return result if after_stat else lookup_path(path)
+
+    monkeypatch.setattr(snapshot_mount, "lookup_path", racing_lookup)
+    response = client.get("/report_data.js")
+    assert response.status_code == 200
+    assert response.content == snapshot.read_bytes()
+    assert int(response.headers["content-length"]) == len(response.content)
+    assert client.get("/api/report").json() == saved
+
+
 @pytest.mark.parametrize("existing", ["empty", "mock-pair", "missing-snapshot"])
 def test_refresh_publishes_mock_report_and_snapshot(refresh_files, existing):
     report, snapshot = refresh_files

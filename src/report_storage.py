@@ -1,0 +1,140 @@
+"""Publish the API JSON and offline JavaScript through one filesystem commit point."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+
+
+SNAPSHOT_PREFIX = "window.__REPORT__ = "
+_STORE = ".report-store"
+_SLOTS = ("slot-a", "slot-b")
+
+
+def _link_target(path: Path) -> str | None:
+    return os.readlink(path) if path.is_symlink() else None
+
+
+def _public_target(path: Path, store: Path) -> str:
+    # Relative symlinks are interpreted from the physical parent, even if web/ is a link.
+    target = store.parent.resolve() / store.name / "current" / path.name
+    return os.path.relpath(target, path.parent.resolve())
+
+
+def _selected_slot(store: Path) -> Path:
+    name = _link_target(store / "current")
+    if store.is_symlink() or name not in _SLOTS:
+        raise FileNotFoundError("보고서 저장소의 현재 버전을 확인할 수 없습니다.")
+    slot = store / name
+    if slot.is_symlink() or not slot.is_dir():
+        raise FileNotFoundError("선택한 보고서 버전의 디렉터리가 없습니다.")
+    return slot
+
+
+def saved_output_exists(path: Path, data_dir: Path) -> bool:
+    """Only an absent member of our own selected slot counts as a missing alias."""
+    store = data_dir / _STORE
+    if _link_target(path) != _public_target(path, store):
+        return os.path.lexists(path)
+    try:
+        slot = _selected_slot(store)
+    except FileNotFoundError:
+        return True  # Preserve an unresolvable user installation.
+    return os.path.lexists(slot / path.name)
+
+
+def managed_snapshot_bytes(data_dir: Path, web_dir: Path) -> bytes | None:
+    """Read only the selected snapshot outside the static root, through one open file."""
+    path = web_dir / "report_data.js"
+    store = data_dir / _STORE
+    if _link_target(path) != _public_target(path, store):
+        return None
+    while True:
+        snapshot = _selected_slot(store) / path.name
+        expected = snapshot.lstat()
+        if not stat.S_ISREG(expected.st_mode):
+            raise FileNotFoundError("오프라인 스냅샷이 일반 파일이 아닙니다.")
+        # Open through current; a previously selected slot may already be in reuse.
+        with (store / "current" / path.name).open("rb") as stream:
+            if os.path.samestat(expected, os.fstat(stream.fileno())):
+                return stream.read()
+
+
+def _directory(path: Path, mode: int) -> None:
+    path.mkdir(mode=mode, exist_ok=True)
+    if path.is_symlink() or not path.is_dir():
+        raise OSError(f"보고서 저장용 디렉터리를 확인할 수 없습니다 ({path}).")
+
+
+def _replace_link(path: Path, target: str) -> None:
+    pending = path.with_name("." + path.name + ".next")
+    # A killed writer can leave its prepared link here. Resume only that link.
+    if _link_target(pending) != target:
+        pending.symlink_to(target, target_is_directory=path.name == "current")
+    pending.replace(path)
+
+
+def _keep_legacy_file(path: Path, previous: Path, staged: Path) -> None:
+    if not os.path.lexists(path):
+        previous.unlink(missing_ok=True)
+        return
+    link = _link_target(path)
+    if link is not None and (not path.exists() or (
+        path.name == "report_data.js" and not path.resolve().is_relative_to(path.parent.resolve())
+    )):
+        # Keep a dangling link, or an external snapshot which StaticFiles would
+        # not serve. Copying its contents here would change its HTTP visibility.
+        staged.symlink_to(os.path.join(os.path.relpath(path.parent.resolve(), previous.parent.resolve()), link))
+    else:
+        shutil.copy2(path, staged)
+    staged.replace(previous)
+
+
+def publish_report_files(report: dict, data_dir: Path, web_dir: Path) -> None:
+    """Caller holds the report write lock. Only replacing 'current' publishes new data."""
+    store = data_dir / _STORE
+    outputs = {
+        data_dir / "report.json": json.dumps(report, ensure_ascii=False, indent=2),
+        web_dir / "report_data.js": SNAPSHOT_PREFIX + json.dumps(report, ensure_ascii=False) + ";",
+    }
+    # A reproducible build of the checked-in demo keeps its portable, ordinary files.
+    if not os.path.lexists(store) and all(
+        not path.is_symlink() and path.is_file() and path.read_bytes() == text.encode("utf-8")
+        for path, text in outputs.items()
+    ):
+        return
+
+    web_dir.mkdir(parents=True, exist_ok=True)
+    _directory(store, 0o700)
+    for name in _SLOTS:
+        _directory(store / name, 0o700)
+    staging = store / "staging"
+    _directory(staging, 0o700)
+    current = store / "current"
+    if not os.path.lexists(current):
+        _replace_link(current, _SLOTS[0])
+    active = _selected_slot(store)
+    upcoming = store / (_SLOTS[1] if active.name == _SLOTS[0] else _SLOTS[0])
+
+    for path, text in outputs.items():
+        staged = staging / path.name
+        staged.unlink(missing_ok=True)
+        staged.write_text(text, encoding="utf-8")
+        try:
+            shutil.copymode(path, staged)
+        except FileNotFoundError:
+            pass
+        # Replacing the inode also preserves the bytes held by existing open readers.
+        staged.replace(upcoming / path.name)
+
+    for path in outputs:
+        target = _public_target(path, store)
+        if _link_target(path) == target:
+            continue
+        # Converting a legacy name must expose its *old* bytes (or its old absence).
+        # A kill between installing the two aliases therefore changes neither value.
+        _keep_legacy_file(path, active / path.name, staging / path.name)
+        _replace_link(path, target)
+
+    _replace_link(current, upcoming.name)
