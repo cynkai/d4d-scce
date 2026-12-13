@@ -1,5 +1,6 @@
 """Publish the API JSON and offline JavaScript through one filesystem commit point."""
 
+from itertools import count
 import json
 import os
 from pathlib import Path
@@ -67,6 +68,29 @@ def _directory(path: Path, mode: int) -> None:
         raise OSError(f"보고서 저장용 디렉터리를 확인할 수 없습니다 ({path}).")
 
 
+def _entry_key(path: Path) -> tuple[int, int] | str:
+    # resolve() can retain different spellings of the same file on macOS.
+    try:
+        entry = path.lstat()
+    except FileNotFoundError:
+        # Reserve missing targets as well, before creating any scratch files.
+        return str(path).casefold()
+    return entry.st_dev, entry.st_ino
+
+
+def _staging_directory(store: Path, outputs: dict[Path, str]) -> Path:
+    # A restored public link can still depend on a killed writer's payload or
+    # migration copy. Reuse the first workspace that cannot touch either output.
+    published = {_entry_key(path.resolve()) for path in outputs}
+    names = [path.name + suffix for path in outputs for suffix in ("", ".old")]
+    root = store / "staging"
+    for index in count():
+        staging = root if index == 0 else root / f"retry-{index}"
+        _directory(staging, 0o700)
+        if all(_entry_key((staging / name).resolve()) not in published for name in names):
+            return staging
+
+
 def _replace_link(path: Path, target: str) -> None:
     pending = path.with_name("." + path.name + ".next")
     # A killed writer can leave its prepared link here. Resume only that link.
@@ -79,15 +103,18 @@ def _keep_legacy_file(path: Path, previous: Path, staged: Path) -> None:
     staged.unlink(missing_ok=True)
     if path.is_symlink():
         active = previous.parent.resolve()
-        members = {active.parent / slot / path.name for slot in _SLOTS}
+        members = {}
+        for slot in _SLOTS:
+            member = active.parent / slot / path.name
+            members[_entry_key(member)] = member
         target = path.parent / path.readlink()
         # Resolve current, but keep the member itself if it is a legacy link.
-        source = target.parent.resolve() / target.name
-        if source not in members and path.exists():
-            source = path.resolve()
+        source = members.get(_entry_key(target.parent.resolve() / target.name))
+        if source is None and path.exists():
+            source = members.get(_entry_key(path.resolve()))
         if source == active / path.name:
             return  # Linking the member back to itself would create a loop.
-        if source in members:
+        if source is not None:
             path = source
     if not os.path.lexists(path):
         previous.unlink(missing_ok=True)
@@ -122,13 +149,12 @@ def publish_report_files(report: dict, data_dir: Path, web_dir: Path) -> None:
     _directory(store, 0o700)
     for name in _SLOTS:
         _directory(store / name, 0o700)
-    staging = store / "staging"
-    _directory(staging, 0o700)
     current = store / "current"
     if not os.path.lexists(current):
         _replace_link(current, _SLOTS[0])
     active = _selected_slot(store)
     upcoming = store / (_SLOTS[1] if active.name == _SLOTS[0] else _SLOTS[0])
+    staging = _staging_directory(store, outputs)
 
     for path, text in outputs.items():
         staged = staging / path.name
