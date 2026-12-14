@@ -46,8 +46,10 @@
   </nav>
 
   <main class="wrap">
-    <p id="report-unavailable" role="alert" hidden>보고서를 열 수 없습니다.
-      원래 출처의 보고서 또는 오프라인 스냅샷을 복원한 뒤 다시 열어 주세요.</p>
+    <div id="report-unavailable" class="storage-warning" hidden>
+      <span role="alert">보고서를 열 수 없습니다. 서버 연결이나 원래 출처의 오프라인 스냅샷을 확인해 주세요.</span>
+      <button type="button" class="act" id="report-retry">다시 불러오기</button>
+    </div>
 
     <!-- =============== OVERVIEW =============== -->
     <section id="view-overview" class="view" hidden>
@@ -271,7 +273,6 @@
   </div>
 </div>
 
-<script src="report_data.js?v=20"></script>
-<script src="app.js?v=29"></script>
+<script src="app.js?v=30"></script>
 </body>
 </html>
