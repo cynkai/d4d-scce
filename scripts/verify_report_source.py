@@ -6,7 +6,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from shutil import copytree
+from shutil import copytree, ignore_patterns
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -79,20 +79,52 @@ def check_brief(page: Page, source: str, label: str, active: bool, c2: str | Non
         expect(page.get_by_text("선택해 복사", exact=False)).to_be_visible()
 
 
+def check_file_recovery(page: Page, web: Path, demo: dict) -> None:
+    snapshot = web / "report_data.js"
+    requests = []
+    page.on("request", lambda req: requests.append(urlsplit(req.url).path))
+    page.goto((web / "login.html").as_uri())
+    page.get_by_role("button", name="콘솔 접속").click()
+    retry = page.get_by_role("button", name="다시 불러오기")
+    expect(retry).to_be_visible()
+    page.evaluate("window.beforeRetry = true")
+    snapshot.write_text("window.__REPORT__ = {};", encoding="utf-8")
+    retry.click()
+    expect(retry).to_be_visible()
+    snapshot.write_text(f"window.__REPORT__ = {json.dumps(demo)};", encoding="utf-8")
+    retry.click()
+    expect(page.locator("#tag-source")).to_have_text("SOURCE: MOCK · OFFLINE")
+    expect(page.locator("#report-unavailable")).to_be_hidden()
+    expect(page.locator("#view-overview")).to_be_visible()
+    assert page.evaluate("window.beforeRetry")
+    assert not any(path.endswith("/api/report") for path in requests), requests
+    print("PASS file recovery after missing and invalid snapshots", flush=True)
+
+
 def check_report_recovery(page: Page, web: Path, demo: dict) -> None:
     vendors = demo["ranked_vendors"]
     api = {**demo, "ranked_vendors": [*vendors, vendors[0]]}
     snapshot = {**demo, "meta": {**demo["meta"], "source": "regional-feed"}}
     del snapshot["advisories"], snapshot["portfolio"]
+    api_path, snapshot_path = "/api/report", "/report_data.js"
+    requests = []
+    delayed = {}
+    blocked = set()
+    suffix = "\n"
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
 
     def serve(route: Route) -> None:
         path = urlsplit(route.request.url).path
-        if path == "/api/report":
+        if path in (api_path, snapshot_path):
+            requests.append(path)
+            if path in blocked:
+                delayed[path] = route
+                return
+        if path == api_path:
             route.fulfill(json=api)
-        elif path == "/report_data.js":
-            route.fulfill(content_type="text/javascript", body=f"window.__REPORT__ = {json.dumps(snapshot)};")
+        elif path == snapshot_path:
+            route.fulfill(content_type="text/javascript", body=f"window.__REPORT__ = {json.dumps(snapshot)};{suffix}")
         elif path in {"/login.html", "/index.html", "/app.js", "/styles.css"}:
             route.fulfill(path=web / path[1:])
         else:
@@ -104,6 +136,7 @@ def check_report_recovery(page: Page, web: Path, demo: dict) -> None:
     tag = page.locator("#tag-source")
     expect(tag).to_have_text("SOURCE: REGIONAL-FEED · OFFLINE")
     expect(page.locator("#view-overview")).to_be_visible()
+    assert requests == [api_path, snapshot_path], requests
 
     snapshot["advisories"] = [{**demo["advisories"][0], "vendor_id": "unknown-vendor"}]
     page.reload()
@@ -113,12 +146,64 @@ def check_report_recovery(page: Page, web: Path, demo: dict) -> None:
     expect(recovery).not_to_contain_text("pipeline.py")
     expect(page.locator("#view-overview")).to_be_hidden()
 
-    api = demo
+    del snapshot["advisories"]
+    suffix = "window.extraScriptRan = true;"
     page.reload()
+    expect(recovery).to_be_visible()
+    assert not page.evaluate("window.extraScriptRan")
+    suffix = "\n"
+
+    # A stalled snapshot must never block a healthy API, even during HTML parsing.
+    api = demo
+    requests.clear()
+    blocked = {snapshot_path}
+    page.reload(wait_until="commit")
     expect(tag).to_have_text("SOURCE: MOCK · API")
     expect(page.locator("#view-overview")).to_be_visible()
+    assert requests == [api_path], requests
+
+    page.clock.install(time="2026-07-04T00:00:00Z")
+    page.clock.pause_at("2026-07-04T01:00:00Z")
+
+    def expire(path: str) -> None:
+        with page.expect_event("requestfailed", predicate=lambda req: urlsplit(req.url).path == path):
+            page.clock.fast_forward(3001)
+
+    requests.clear()
+    blocked = {api_path}
+    with page.expect_request("**/api/report"):
+        page.reload(wait_until="commit")
+    expire(api_path)
+    expect(tag).to_have_text("SOURCE: REGIONAL-FEED · OFFLINE")
+    assert requests == [api_path, snapshot_path], requests
+    delayed.pop(api_path).fulfill(json=demo)
+    expect(tag).to_have_text("SOURCE: REGIONAL-FEED · OFFLINE")
+
+    # The fallback gets its own deadline. Recovery should not need a navigation.
+    requests.clear()
+    blocked = {api_path, snapshot_path}
+    with page.expect_request("**/api/report"):
+        page.reload(wait_until="commit")
+    with page.expect_request(lambda req: urlsplit(req.url).path == snapshot_path):
+        expire(api_path)
+    expire(snapshot_path)
+    expect(recovery).to_be_visible()
+    expect(page.locator("#view-overview")).to_be_hidden()
+    assert requests == [api_path, snapshot_path], requests
+    page.evaluate("window.beforeRetry = true")
+    blocked.clear()
+    page.locator("#report-retry").click()
+    expect(tag).to_have_text("SOURCE: MOCK · API")
+    expect(recovery).to_be_hidden()
+    expect(page.locator("#view-overview")).to_be_visible()
+    assert requests == [api_path, snapshot_path, api_path], requests
+    assert page.evaluate("window.beforeRetry")
+    delayed.pop(api_path).fulfill(json=snapshot)
+    delayed.pop(snapshot_path).fulfill(content_type="text/javascript", body=f"window.__REPORT__ = {json.dumps(snapshot)};")
+    page.clock.fast_forward(3100)
+    expect(tag).to_have_text("SOURCE: MOCK · API")
     assert not errors, errors
-    print("PASS invalid API fallback, invalid snapshot, and restored API", flush=True)
+    print("PASS API priority, snapshot validation, request deadlines and retry", flush=True)
 
 
 def main() -> None:
@@ -134,8 +219,10 @@ def main() -> None:
     ]
     with TemporaryDirectory() as temp, sync_playwright() as playwright:
         web = Path(temp) / "web"
-        copytree(ROOT / "web", web)
+        copytree(ROOT / "web", web, ignore=ignore_patterns("report_data.js"))
         with playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH")) as browser:
+            with browser.new_context(offline=True) as ctx:
+                check_file_recovery(ctx.new_page(), web, demo)
             for fixture, source, scope, label, active, host in cases:
                 meta = {**fixture["meta"], "source": source}
                 if scope is None:

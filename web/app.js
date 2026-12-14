@@ -80,23 +80,58 @@
       vendorIds.delete(advisory.vendor_id));
   }
 
-  async function loadReport() {
-    if (location.protocol === "http:" || location.protocol === "https:") {
-      const request = new AbortController();
-      const deadline = setTimeout(() => request.abort(), 3000);
-      try {
-        const response = await fetch("/api/report", { cache: "no-store", signal: request.signal });
-        if (response.ok) {
-          const report = await response.json();
-          if (isReport(report)) return { report, delivery: "API" };
-        }
-      } catch {
-        // 서버가 없거나 응답을 파싱할 수 없으면 함께 배포한 스냅샷을 사용한다.
-      } finally {
-        clearTimeout(deadline);
-      }
+  const SNAPSHOT_URL = "report_data.js?v=20";
+  const REPORT_TIMEOUT_MS = 3000;
+
+  function parseSnapshot(text) {
+    // 서버에서 받은 스냅샷은 실행하지 않고 발행된 형식의 JSON만 읽는다.
+    const script = text.trim();
+    const prefix = "window.__REPORT__ = ";
+    if (!script.startsWith(prefix) || !script.endsWith(";")) return null;
+    return JSON.parse(script.slice(prefix.length, -1));
+  }
+
+  async function fetchReport(url, parse) {
+    const request = new AbortController();
+    const deadline = setTimeout(() => request.abort(), REPORT_TIMEOUT_MS);
+    try {
+      const response = await fetch(url, { cache: "no-store", signal: request.signal });
+      return response.ok ? parse(await response.text()) : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(deadline);
     }
-    const report = window.__REPORT__;
+  }
+
+  function loadLocalSnapshot() {
+    // file://에서도 서버 없이 열 수 있도록 같은 폴더의 스크립트를 읽는다.
+    return new Promise(resolve => {
+      const script = document.createElement("script");
+      const deadline = setTimeout(() => finish(null), REPORT_TIMEOUT_MS);
+      function finish(report) {
+        clearTimeout(deadline);
+        script.remove();
+        resolve(report);
+      }
+      window.__REPORT__ = undefined;
+      script.onload = () => finish(window.__REPORT__);
+      script.onerror = () => finish(null);
+      script.src = SNAPSHOT_URL;
+      document.head.appendChild(script);
+    });
+  }
+
+  async function loadReport() {
+    let report;
+    if (location.protocol === "http:" || location.protocol === "https:") {
+      const api = await fetchReport("/api/report", JSON.parse);
+      if (isReport(api)) return { report: api, delivery: "API" };
+      $("#tag-source").textContent = "스냅샷 확인 중";
+      report = await fetchReport(SNAPSHOT_URL, parseSnapshot);
+    } else {
+      report = await loadLocalSnapshot();
+    }
     return isReport(report) ? { report, delivery: "OFFLINE" } : null;
   }
 
@@ -1737,17 +1772,24 @@ level: high`;
     out.addEventListener("click", logout);
   }
 
-  async function boot() {
+  function boot() {
     // 인증 게이트: 세션 없으면 로그인 화면으로
     const user = currentUser();
     if (!user) { location.replace("login.html"); return; }
     mountSession(user);
+    openReport();
+  }
 
-    const loaded = await loadReport();
+  async function openReport() {
     const sourceTag = $("#tag-source");
+    const unavailable = $("#report-unavailable");
+    unavailable.hidden = true;
+    sourceTag.textContent = "보고서 확인 중";
+    const loaded = await loadReport();
     if (!loaded) {
       sourceTag.textContent = "보고서 없음";
-      $("#report-unavailable").hidden = false;
+      unavailable.hidden = false;
+      $("#report-retry").addEventListener("click", openReport, { once: true });
       return;
     }
     const R = REPORT = loaded.report;
