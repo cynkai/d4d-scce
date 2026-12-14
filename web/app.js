@@ -53,9 +53,39 @@
     return `${source} · ${scope}`;
   }
 
+  const hasText = value => typeof value === "string" && value.trim() !== "";
+
+  function validCampaigns(campaigns, vendorIds) {
+    if (!Array.isArray(campaigns)) return false;
+    const ids = new Set();
+    for (const campaign of campaigns) {
+      if (!hasText(campaign?.campaign_id) || ids.has(campaign.campaign_id)) return false;
+      ids.add(campaign.campaign_id);
+      const { affected_vendors: vendors, affected_count: count } = campaign;
+      if (!Array.isArray(vendors) || (count !== undefined && count !== vendors.length)) return false;
+      const affected = new Set();
+      for (const vendor of vendors) {
+        if (!hasText(vendor?.name) || !vendorIds.has(vendor.vendor_id) || affected.has(vendor.vendor_id)) return false;
+        affected.add(vendor.vendor_id);
+      }
+    }
+    return true;
+  }
+
+  function validGraph(graph) {
+    if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges)) return false;
+    const ids = new Set();
+    for (const node of graph.nodes) {
+      if (!hasText(node?.id) || ids.has(node.id) || !hasText(node.label) ||
+          !["actor", "campaign", "c2", "vendor"].includes(node.type) ||
+          (node.type === "vendor" && node.status != null && typeof node.status !== "string")) return false;
+      ids.add(node.id);
+    }
+    return graph.edges.every(edge => ids.has(edge?.source) && ids.has(edge.target));
+  }
+
   function isReport(report) {
     const meta = report?.meta;
-    const hasText = value => typeof value === "string" && value.trim() !== "";
     const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
     if (!hasText(meta?.source) || !hasText(meta.generated_today) ||
         !/^\d{4}-\d{2}-\d{2}$/.test(meta.generated_today)) return false;
@@ -73,7 +103,9 @@
       }
       vendorIds.add(vendor.vendor_id);
     }
-    const { advisories = [] } = report;
+    // 이전 보고서에는 캠페인이나 그래프가 없을 수 있다.
+    const { campaigns = [], graph, advisories = [] } = report;
+    if (!validCampaigns(campaigns, vendorIds) || (graph !== undefined && !validGraph(graph))) return false;
     if (!Array.isArray(advisories)) return false;
     // 통보문은 순위표에 있는 협력사당 최대 하나다.
     return advisories.every(advisory => hasText(advisory?.title) && hasText(advisory.notice_draft) &&
@@ -564,7 +596,7 @@
     const cols = { actor: 70, campaign: 235, c2: 400, vendor: 565 };
     const byType = { actor: [], campaign: [], c2: [], vendor: [] };
     graph.nodes.forEach(n => (byType[n.type] || byType.vendor).push(n));
-    const pos = {};
+    const pos = Object.create(null);
     Object.keys(byType).forEach(t => {
       const arr = byType[t];
       arr.forEach((n, i) => {
@@ -573,7 +605,7 @@
       });
     });
 
-    const adj = {}; // id -> Set of connected ids
+    const adj = Object.create(null); // id -> Set of connected ids
     graph.nodes.forEach(n => (adj[n.id] = new Set([n.id])));
     graph.edges.forEach(e => {
       if (adj[e.source]) adj[e.source].add(e.target);
@@ -595,7 +627,7 @@
       edgeEls.push(path);
     });
 
-    const nodeEls = {}; // id -> {circle,label,group}
+    const nodeEls = Object.create(null); // id -> {circle,label,group}
     Object.values(pos).forEach(p => {
       const n = p.node;
       const crit = n.type === "vendor" && n.status && n.status.startsWith("CRITICAL");
@@ -890,7 +922,7 @@
         document.querySelector(`.vrow[data-vid="${CSS.escape(v.vendor_id)}"]`)?.scrollIntoView({ block: "center" }); },
     }));
     (R.campaigns || []).forEach(c => items.push({
-      type: "캠페인", label: c.campaign_id, sub: `${c.stealer_family} · ${c.affected_count}개 협력사`,
+      type: "캠페인", label: c.campaign_id, sub: `${c.stealer_family} · ${c.affected_vendors.length}개 협력사`,
       go: () => { showView("investigate");
         selectEntity("camp:" + c.campaign_id); },
     }));
@@ -1378,7 +1410,7 @@
       const c = e.data;
       b.appendChild(el("div", "dt-head",
         `<div><div class="dt-name">${esc(c.campaign_id)}</div>
-         <div class="dt-crit">${esc(c.stealer_family)} · ${c.affected_count}개 협력사 · 신뢰도 ${c.confidence}</div></div>`));
+         <div class="dt-crit">${esc(c.stealer_family)} · ${c.affected_vendors.length}개 협력사 · 신뢰도 ${esc(c.confidence)}</div></div>`));
       b.appendChild(el("div", "section-t", "평가"));
       const p = el("div"); p.style.cssText = "font-size:13px;color:var(--ink-dim);line-height:1.7"; p.textContent = c.note; b.appendChild(p);
       b.appendChild(el("div", "section-t", "연결 · 피벗"));
@@ -1464,7 +1496,7 @@
 
     const summary = primary
       ? (campaignHost ? `동일 C2(<b>${esc(campaignHost)}</b>)와 동일 인포스틸러(<b>${esc(primary.stealer_family)}</b>)를 이용한 ` : "") +
-        `<b>조율된 공급망 캠페인</b>이 방산 협력사 <b>${primary.affected_count}개사</b>에서 확인되었다. ` +
+        `<b>조율된 공급망 캠페인</b>이 방산 협력사 <b>${primary.affected_vendors.length}개사</b>에서 확인되었다. ` +
         `현재 활성 침해 <b>${k.active_compromises}건</b>, CRITICAL 등급 협력사 <b>${k.critical_count}개사</b>가 즉시 조치 대상이다. ` +
         `판정 규칙은 <b>최근 스틸러 감염 + HIGH 크리덴셜 + 동일 C2/스틸러 상관</b>이다.`
       : `상관된 캠페인 없음. 활성 침해 ${k.active_compromises}건, CRITICAL 등급 협력사 ${k.critical_count}개사.`;

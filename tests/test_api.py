@@ -71,6 +71,11 @@ def report_bytes(**fields):
     pytest.param(report_bytes(kpis=[]), id="invalid-kpis"),
     pytest.param(report_bytes(ranked_vendors={}), id="invalid-vendors"),
     pytest.param(report_bytes(advisories=None), id="invalid-advisories"),
+    pytest.param(report_bytes(campaigns=None), id="null-campaigns"),
+    pytest.param(report_bytes(graph=None), id="null-graph"),
+    pytest.param(report_bytes(graph={}), id="incomplete-graph"),
+    pytest.param(report_bytes(graph={"nodes": None, "edges": []}), id="null-nodes"),
+    pytest.param(report_bytes(graph={"nodes": [], "edges": {}}), id="invalid-edges"),
     pytest.param(report_bytes(extra=[float("nan")]), id="nonfinite-extra"),
     pytest.param(report_bytes(extra=["1e400"]).replace(b'"1e400"', b"1e400"), id="nonfinite-exponent"),
 ])
@@ -91,6 +96,10 @@ def test_report_read_failure_returns_service_unavailable(saved_report_path, cont
     pytest.param("advisories", {}, id="duplicate-advisory"),
     pytest.param("advisories", {"vendor_id": " "}, id="blank-advisory-id"),
     pytest.param("advisories", {"vendor_id": "absent"}, id="dangling-advisory"),
+    pytest.param("campaigns", {}, id="duplicate-campaign"),
+    pytest.param("campaigns", {"campaign_id": " "}, id="blank-campaign"),
+    pytest.param("campaigns", {"campaign_id": "new", "affected_vendors": None}, id="null-members"),
+    pytest.param("campaigns", {"campaign_id": "new", "affected_count": 0}, id="wrong-member-count"),
 ])
 def test_invalid_trailing_row_rejects_all_reads_until_repaired(saved_report_path, index, overrides):
     report = json.loads((Path(pipeline.__file__).parent / "data" / "report.json").read_bytes())
@@ -110,6 +119,48 @@ def test_invalid_trailing_row_rejects_all_reads_until_repaired(saved_report_path
     assert client.get("/api/report").json() == report
     assert client.get(f"/api/vendor/{vid}").json() == {**vendor, "advisory": advisory}
     assert client.get(f"/api/advisory/{vid}").json() == advisory
+
+
+@pytest.mark.parametrize("members,count", [
+    ([None], 1),
+    ([{"vendor_id": "missing", "name": "unknown"}], 1),
+    ([{"vendor_id": "V007", "name": " "}], 1),
+    ([{"vendor_id": "V007", "name": "name"}] * 2, 2),
+    ([{"vendor_id": "V007", "name": "name"}], True),
+])
+def test_invalid_campaign_members(saved_report_path, members, count):
+    report = json.loads((Path(pipeline.__file__).parent / "data" / "report.json").read_bytes())
+    report["campaigns"][-1].update(affected_vendors=members, affected_count=count)
+    saved_report_path.write_bytes(report_bytes(**report))
+    assert_unavailable("V007")
+
+
+@pytest.mark.parametrize("section,row", [
+    ("nodes", None),
+    ("nodes", {"id": "a", "type": "actor", "label": "duplicate"}),
+    ("nodes", {"id": "b", "type": "actor", "label": " "}),
+    ("nodes", {"id": "b", "type": [], "label": "unknown"}),
+    ("nodes", {"id": "b", "type": "vendor", "label": "vendor", "status": 1}),
+    ("edges", None),
+    ("edges", {"source": "a", "target": "absent"}),
+    ("edges", {"source": [], "target": "a"}),
+])
+def test_invalid_graph_rejects_all_reads_until_repaired(saved_report_path, section, row):
+    graph = {"nodes": [{"id": "a", "type": "actor", "label": "actor"}], "edges": []}
+    graph[section].append(row)
+    saved_report_path.write_bytes(report_bytes(graph=graph))
+    assert_unavailable("example")
+
+    graph[section].pop()
+    saved_report_path.write_bytes(report_bytes(graph=graph))
+    assert client.get("/api/report").json()["graph"] == graph
+
+
+@pytest.mark.parametrize("campaigns", [[], [{"campaign_id": "legacy", "affected_vendors": []}]])
+def test_empty_links_and_legacy_campaign_without_count(saved_report_path, campaigns):
+    report = {**EMPTY_REPORT, "campaigns": campaigns, "graph": {"nodes": [], "edges": []}}
+    saved_report_path.write_bytes(report_bytes(**report))
+    assert client.get("/api/report").json() == report
 
 
 @pytest.mark.parametrize("field", ["title", "notice_draft"])

@@ -89,7 +89,7 @@ async def local_only(request: Request, call_next):
 
 
 class InvalidReport(ValueError):
-    """The stored report cannot be used for consistent vendor and advisory lookups."""
+    """The stored report cannot be displayed or queried consistently."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,16 +110,43 @@ def _has_text(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _vendor_index(rows) -> dict[str, dict]:
+def _index_by_id(rows, field: str) -> dict[str, dict]:
     if not isinstance(rows, list):
-        raise InvalidReport("협력사 또는 통보문 목록 형식이 잘못되었습니다.")
+        raise InvalidReport(f"{field} 목록 형식이 잘못되었습니다.")
     index = {}
     for row in rows:
-        vid = row.get("vendor_id") if isinstance(row, dict) else None
-        if not _has_text(vid) or vid in index:
-            raise InvalidReport("목록의 협력사 ID가 누락되거나 중복되었습니다.")
-        index[vid] = row
+        key = row.get(field) if isinstance(row, dict) else None
+        if not _has_text(key) or key in index:
+            raise InvalidReport(f"목록의 {field} 값이 누락되거나 중복되었습니다.")
+        index[key] = row
     return index
+
+
+def _validate_campaigns(rows, vendors: dict[str, dict]) -> None:
+    for campaign in _index_by_id(rows, "campaign_id").values():
+        affected = _index_by_id(campaign.get("affected_vendors"), "vendor_id")
+        if any(vid not in vendors or not _has_text(row.get("name")) for vid, row in affected.items()):
+            raise InvalidReport("캠페인의 협력사 ID 또는 이름이 잘못되었습니다.")
+        count = campaign.get("affected_count", len(affected))
+        if type(count) not in (int, float) or count != len(affected):
+            raise InvalidReport("캠페인의 협력사 수가 목록과 다릅니다.")
+
+
+def _validate_graph(graph) -> None:
+    if not isinstance(graph, dict) or not isinstance(graph.get("edges"), list):
+        raise InvalidReport("관계 그래프 형식이 잘못되었습니다.")
+    nodes = _index_by_id(graph.get("nodes"), "id")
+    for node in nodes.values():
+        kind = node.get("type")
+        if kind not in ("actor", "campaign", "c2", "vendor") or not _has_text(node.get("label")):
+            raise InvalidReport("관계 그래프의 노드 유형 또는 이름이 잘못되었습니다.")
+        if kind == "vendor" and node.get("status") is not None and not isinstance(node["status"], str):
+            raise InvalidReport("관계 그래프의 협력사 상태가 잘못되었습니다.")
+    for edge in graph["edges"]:
+        if not isinstance(edge, dict) or not all(
+            isinstance(edge.get(end), str) and edge[end] in nodes for end in ("source", "target")
+        ):
+            raise InvalidReport("관계 그래프의 연결 대상이 잘못되었습니다.")
 
 
 def _valid_vendor(row: dict) -> bool:
@@ -145,15 +172,18 @@ def _load() -> SavedReport:
                 "kpis": dict(),
                 "ranked_vendors": rows,
             } if source.strip() and date.fromisoformat(day).isoformat() == day:
-                vendors = _vendor_index(rows)
+                vendors = _index_by_id(rows, "vendor_id")
             case _:
                 raise InvalidReport("보고서 출처, 기준일 또는 필수 목록을 확인할 수 없습니다.")
-        advisories = _vendor_index(report.get("advisories", []))
+        advisories = _index_by_id(report.get("advisories", []), "vendor_id")
         if not all(_valid_vendor(row) for row in vendors.values()):
             raise InvalidReport("협력사 이름, 상태 또는 점수 정보가 잘못되었습니다.")
         for vid, notice in advisories.items():
             if vid not in vendors or not _has_text(notice.get("title")) or not _has_text(notice.get("notice_draft")):
                 raise InvalidReport("통보문의 협력사 ID, 제목 또는 본문이 잘못되었습니다.")
+        _validate_campaigns(report.get("campaigns", []), vendors)
+        if "graph" in report:
+            _validate_graph(report["graph"])
         return SavedReport(report, vendors, advisories)
     except FileNotFoundError as error:
         raise HTTPException(503, "report.json이 없습니다. 해당 출처의 보고서 파일을 복원해 주세요.") from error
