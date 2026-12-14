@@ -45,5 +45,5 @@ def vendor_iocs(stealer_logs: list) -> dict:
     """한 업체 범위 IOC (드릴다운용)."""
     c2 = sorted({l["c2_host"] for l in stealer_logs if l.get("c2_host")})
     fams = sorted({l["stealer_family"] for l in stealer_logs if l.get("stealer_family")})
-    machines = [l["machine_id"] for l in stealer_logs]
+    machines = list(dict.fromkeys(log["machine_id"] for log in stealer_logs))
     return {"c2_hosts": c2, "stealer_families": fams, "machines": machines}

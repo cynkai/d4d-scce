@@ -68,6 +68,7 @@ def build_advisory(vendor_rank: dict) -> dict:
     """활성 침해 업체 1곳에 대한 통보문 초안 생성 (킬체인 우선순위 + SLA 정량화)."""
     incs = vendor_rank["active_incidents"]
     lead = max(incs, key=lambda x: (len(x["high_categories"]), -x["age_days"]))
+    latest_age = min(inc["age_days"] for inc in incs)
     all_cats = sorted({c for i in incs for c in i["high_categories"]})
     reach = vendor_rank.get("reach", {})
 
@@ -87,7 +88,7 @@ def build_advisory(vendor_rank: dict) -> dict:
         f"{lead['stealer_family']} 인포스틸러 감염이 확인되었으며, "
         f"{_fmt_categories(all_cats)} 자격증명이 평문으로 유출되었습니다. "
         f"도달성 판정: {reach.get('label', '-')}. "
-        f"최근 감염({lead['age_days']}일 전)으로 '활성 침해' 상태이며, {sla_reason}."
+        f"최근 감염({latest_age}일 전)으로 '활성 침해' 상태이며, {sla_reason}."
     )
 
     # 킬체인 우선순위로 구조화된 조치 목록 생성
@@ -114,14 +115,18 @@ def build_advisory(vendor_rank: dict) -> dict:
 
     actions = [a["action"] for a in ordered]  # 하위호환(기존 필드 유지)
 
+    evidence = "".join(
+        f"  - 스틸러: {inc['stealer_family']} (감염일 {inc['infection_date']}, {inc['age_days']}일 전)\n"
+        f"  - 유출 자격증명 유형: {_fmt_categories(inc['high_categories'])}\n"
+        for inc in incs
+    )
     notice = (
         f"수신: {vendor_rank['name']} 정보보호 담당 / 원청 보안관제센터\n"
         f"긴급도: {grade} · 초동 SLA: 접수 후 {sla_h}시간 이내\n"
         f"제목: {title}\n\n"
         f"{summary}\n\n"
         f"■ 탐지 근거\n"
-        f"  - 스틸러: {lead['stealer_family']} (감염일 {lead['infection_date']}, {lead['age_days']}일 전)\n"
-        f"  - 유출 자격증명 유형: {_fmt_categories(all_cats)}\n"
+        f"{evidence}"
         f"  - 킬체인 도달성: {reach.get('label', '-')}\n"
         f"  - 활성 인시던트 수: {len(incs)}건\n\n"
         f"■ 즉시 조치 권고 (킬체인 봉쇄 우선순위)\n"

@@ -1192,7 +1192,7 @@
             <span class="st-pill st-${st.status}">${ST_KO[st.status]}</span>
             <span class="inc-id">${esc(i.id)} · ${esc(i.tier)}차 · ${esc(i.criticality)}</span>
           </div>
-          <div class="inc-desc">${esc(i.stealer)} 감염(${esc(i.machine)}, ${i.age}일 전) ·
+          <div class="inc-desc">${esc(i.stealer)} 감염(${esc(i.machine)}, ${i.infection_date ? esc(i.infection_date) + " · " : ""}${esc(i.age)}일 전) ·
             내부망 유출: <code>${esc(catTxt)}</code></div>
           <div class="inc-tags">${campLine}
             <span class="assignee">담당: <b>${esc(st.assignee || "미지정")}</b></span>

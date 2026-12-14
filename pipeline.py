@@ -144,16 +144,20 @@ def _build_evidence_ledger(row):
     """심사위원이 점수/판정을 납득할 수 있게 하는 설명가능성 장부."""
     bd = row["breakdown"]
     incs = row.get("active_incidents", [])
-    cats = sorted({c for inc in incs for c in inc.get("high_categories", [])})
-    lead = incs[0] if incs else None
     ledger = []
-    if lead:
+    if incs:
+        observations, sources = [], []
+        for inc in incs:
+            categories = ", ".join(_ko_cat(c) for c in inc["high_categories"])
+            observations.append(f"{inc['infection_date']} {inc['machine_id']}에서 "
+                                f"{inc['stealer_family']} 감염 및 {categories} 노출")
+            sources.extend((inc["log_id"], inc["machine_id"], inc["stealer_family"]))
         ledger.append({
             "kind": "active_compromise",
             "title": "최근 스틸러 감염 + HIGH 크리덴셜",
             "score_effect": f"+{bd['active_compromise']}",
-            "why": f"{lead['infection_date']} {lead['machine_id']}에서 {lead['stealer_family']} 감염 및 {', '.join(_ko_cat(c) for c in cats)} 노출",
-            "evidence": [lead["log_id"], lead["machine_id"], lead["stealer_family"]],
+            "why": " · ".join(observations),
+            "evidence": list(dict.fromkeys(sources)),
             "confidence": "high",
         })
     if bd.get("stealer_infections", 0) > 0:
@@ -341,7 +345,7 @@ def _build_rank_analytics(ranked):
 
 def run(source="mock", write=True, **kw):
     if source == "partner":
-        kw["as_of"] = REPORT_DATE  # 동일 단말의 여러 관측이 하나로 합쳐지기 전에도 적용
+        kw["as_of"] = REPORT_DATE  # 단말과 날짜로 묶기 전에 미래 자료를 제외한다.
     adapter = get_adapter(source, **kw)
     vendors = adapter.load_vendors()
     leaks = [row for row in adapter.load_leaks() if observed_by(row["first_seen"])]

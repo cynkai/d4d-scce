@@ -47,7 +47,7 @@ def build_replay(vendors, leaks, stealers, days=32, *, campaigns=None):
     for i in range(days + 1):
         d = start + timedelta(days=i)
         L = [x for x in leaks if parse_day(x["first_seen"]) <= d]
-        S = [x for x in stealers if parse_day(x["infection_date"]) <= d]
+        machines = {x["machine_id"] for x in stealers if parse_day(x["infection_date"]) <= d}
 
         window_start = d - timedelta(days=ACTIVE_WINDOW_DAYS)
         active_count = sum(1 for day, _, high in scoped_observations
@@ -59,12 +59,12 @@ def build_replay(vendors, leaks, stealers, days=32, *, campaigns=None):
         campaign_detected = prim_count >= 2
 
         # 위험 지수(리플레이 시각화용): 활성 + 주캠페인 확산이 주도, 배경은 소량
-        risk = active_count * 45 + prim_count * 18 + len(S) * 0.8
+        risk = active_count * 45 + prim_count * 18 + len(machines) * 0.8
         if hero_peak == d.isoformat() or (campaign_detected and active_count >= 2):
             status = "critical"
         elif campaign_detected or active_count:
             status = "warning"
-        elif S:
+        elif machines:
             status = "elevated"
         else:
             status = "nominal"
@@ -86,7 +86,7 @@ def build_replay(vendors, leaks, stealers, days=32, *, campaigns=None):
         snaps.append({
             "date": d.isoformat(),
             "exposed_credentials": len(L),
-            "infected_machines": len(S),
+            "infected_machines": len(machines),
             "active_compromises": active_count,
             "campaign_spread": prim_count,
             "campaign_detected": campaign_detected,
