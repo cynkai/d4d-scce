@@ -82,7 +82,7 @@ def _staging_directory(store: Path, outputs: dict[Path, str]) -> Path:
     # A restored public link can still depend on a killed writer's payload or
     # migration copy. Reuse the first workspace that cannot touch either output.
     published = {_entry_key(path.resolve()) for path in outputs}
-    names = [path.name + suffix for path in outputs for suffix in ("", ".old")]
+    names = [path.name + suffix for path in outputs for suffix in ("", ".old", ".link")]
     root = store / "staging"
     for index in count():
         staging = root if index == 0 else root / f"retry-{index}"
@@ -131,6 +131,26 @@ def _keep_legacy_file(path: Path, previous: Path, staged: Path) -> None:
     staged.replace(previous)
 
 
+def _preserve_linked_member(member: Path, upcoming: Path, staging: Path) -> None:
+    """Detach a restored member before reusing the slot it still reads from."""
+    if not member.is_symlink():
+        return
+    targets = (upcoming / member.name, upcoming.parent / ".current.next" / member.name)
+    if _entry_key(member.resolve()) not in {_entry_key(path.resolve()) for path in targets}:
+        return
+
+    # Keep a symlink so a previously unserved snapshot stays private. The
+    # staging selector protects this copy (or its absence) across retries.
+    saved = staging / (member.name + ".old")
+    saved.unlink(missing_ok=True)
+    if member.exists():
+        shutil.copy2(member, saved)
+    link = staging / (member.name + ".link")
+    link.unlink(missing_ok=True)
+    link.symlink_to(os.path.relpath(saved, member.parent))
+    link.replace(member)
+
+
 def publish_report_files(report: dict, data_dir: Path, web_dir: Path) -> None:
     """Caller holds the report write lock. Only replacing 'current' publishes new data."""
     store = data_dir / _STORE
@@ -169,10 +189,11 @@ def publish_report_files(report: dict, data_dir: Path, web_dir: Path) -> None:
     # both old values behind current before replacing either member of that slot.
     for path in outputs:
         target = _public_target(path, store)
-        if _link_target(path) == target:
-            continue
-        _keep_legacy_file(path, active / path.name, staging / (path.name + ".old"))
-        _replace_link(path, target)
+        member = active / path.name
+        if _link_target(path) != target:
+            _keep_legacy_file(path, member, staging / (path.name + ".old"))
+            _replace_link(path, target)
+        _preserve_linked_member(member, upcoming, staging)
 
     for path in outputs:
         # Replacing the inode preserves the bytes held by existing open readers.
