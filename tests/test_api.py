@@ -237,6 +237,36 @@ MOCK_JSON = b'{"meta":{"source":"mock"}}'
 MOCK_JS = b"window.__REPORT__ = " + MOCK_JSON + b";"
 
 
+@pytest.mark.parametrize(("saved", "expected"), [
+    (b'window.__REPORT__ = {"meta":{"source":"partner"}};', 409),
+    (b"window.__REPORT__ = {;", 503),
+    (None, 503),
+    (MOCK_JS, 200),
+])
+def test_refresh_checks_snapshot_already_in_use_by_another_dashboard(refresh_files, saved, expected):
+    report, arriving = refresh_files
+    live = report.parent.parent / "live" / arriving.name
+    pipeline._write_report_files(json.loads(MOCK_JSON), report.parent, live.parent)
+    if saved is None:
+        member = live.resolve()
+        member.unlink()
+        member.symlink_to("missing.js")
+    else:
+        live.write_bytes(saved)
+    original = report.read_bytes()
+
+    response = client.post("/api/refresh")
+
+    assert response.status_code == expected
+    if expected == 200:
+        assert arriving.read_bytes() == live.read_bytes()
+        assert json.loads(report.read_bytes()) == client.get("/api/report").json()
+    else:
+        assert report.read_bytes() == original
+        assert (live.read_bytes() if live.exists() else None) == saved
+        assert not arriving.exists()
+
+
 @pytest.mark.parametrize(("original", "saved_snapshot", "status"), [
     pytest.param(b'{"meta":{"source":"partner"}}', MOCK_JS, 409, id="partner-report"),
     pytest.param(b'{"meta":{"source":"partner"}}', None, 409, id="partner-report-only"),
