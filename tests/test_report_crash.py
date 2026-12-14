@@ -4,13 +4,13 @@ import json
 from multiprocessing import get_context
 import os
 from pathlib import Path
-import shutil
 import signal
 from unittest.mock import patch
 
 import pytest
 
 import pipeline
+import report_storage
 from report_storage import managed_snapshot_bytes, saved_output_exists
 
 
@@ -59,23 +59,18 @@ def interrupted_writer(root, checkpoint, when, payload):
             stream.flush()
             os.kill(os.getpid(), signal.SIGKILL)
 
-    real_write = Path.write_text
-    real_copy = shutil.copy2
+    real_write = report_storage._write_staged
 
-    def write_text(path, text, *args, **kwargs):
-        if checkpoint == "partial-snapshot" and path.name == snapshot.name and path.is_relative_to(store / "staging"):
+    def write_staged(path, source, text=None):
+        if checkpoint == "partial-snapshot" and path.name == snapshot.name and text is not None:
             kill_mid_write(path, text.encode("utf-8"))
-        return real_write(path, text, *args, **kwargs)
-
-    def copy2(source, destination, *args, **kwargs):
-        if checkpoint == "partial-backup" and source.parent == active:
-            kill_mid_write(destination, source.read_bytes())
-        return real_copy(source, destination, *args, **kwargs)
+        if checkpoint == "partial-backup" and source.parent == active and text is None:
+            kill_mid_write(path, source.read_bytes())
+        return real_write(path, source, text)
 
     with (
         patch.object(Path, "replace", replace),
-        patch.object(Path, "write_text", write_text),
-        patch.object(shutil, "copy2", copy2),
+        patch.object(report_storage, "_write_staged", write_staged),
     ):
         pipeline._write_report_files(payload, report.parent, snapshot.parent)
 

@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import pipeline
+import report_storage
 from api import server
 from api.server import app
 
@@ -235,6 +236,30 @@ def test_refresh_publishes_mock_report_and_snapshot(refresh_files, existing):
 
 MOCK_JSON = b'{"meta":{"source":"mock"}}'
 MOCK_JS = b"window.__REPORT__ = " + MOCK_JSON + b";"
+
+
+def test_refresh_after_failed_commit_sync_settles_pointer_before_reuse(refresh_files, monkeypatch):
+    report, snapshot = refresh_files
+    data, web = report.parent, snapshot.parent
+    pipeline._write_report_files(json.loads(MOCK_JSON), data, web)
+    previous = report.resolve(), snapshot.resolve()
+    old_bytes = tuple(path.read_bytes() for path in previous)
+    store = data / ".report-store"
+    sync = report_storage._sync_directory
+
+    def fail_after_switch(path):
+        if path == store and report.resolve() != previous[0]:
+            raise OSError("commit durability unknown")
+        sync(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(report_storage, "_sync_directory", fail_after_switch)
+        for _ in range(2):
+            assert client.post("/api/refresh").status_code == 503
+            assert report.resolve() != previous[0]
+            assert json.loads(report.read_bytes()) == json.loads(snapshot.read_text().split(" = ", 1)[1][:-1])
+            assert tuple(path.read_bytes() for path in previous) == old_bytes
+    assert client.post("/api/refresh").status_code == 200
 
 
 @pytest.mark.parametrize(("saved", "expected"), [
