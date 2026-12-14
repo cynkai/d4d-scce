@@ -967,29 +967,50 @@
   function readTriageStore() {
     const store = { version: 3, entries: {} };
     let saved;
-    try { saved = JSON.parse(sessionStorage.getItem(TRIAGE_KEY)); } catch { return store; }
+    try {
+      const raw = sessionStorage.getItem(TRIAGE_KEY);
+      if (raw === null) return store;
+      saved = JSON.parse(raw);
+    } catch { return null; }
     const isMap = value => value !== null && typeof value === "object" && !Array.isArray(value);
-    if (!isMap(saved)) return store;
-    if (saved.version === 3 && isMap(saved.entries)) {
+    const validEntries = entries => isMap(entries) && Object.values(entries).every(entry =>
+      isMap(entry) && typeof entry.status === "string" && Object.hasOwn(ST_KO, entry.status) &&
+      Number.isFinite(entry.deadline) && (entry.assignee == null || typeof entry.assignee === "string") &&
+      (entry.dispatched === undefined || typeof entry.dispatched === "boolean"));
+    if (!isMap(saved)) return null;
+    if (saved.version === 3) {
+      if (!validEntries(saved.entries)) return null;
+      if (!Object.hasOwn(saved, "legacy")) return saved;
       store.entries = saved.entries;
       saved = saved.legacy;
-      if (!isMap(saved)) return store;
+      if (!isMap(saved)) return null;
     }
-    if ((saved.version === 1 || saved.version === 2) && isMap(saved.entries)) store.legacy = saved;
-    else if (!Object.hasOwn(saved, "version")) store.legacy = { version: 1, entries: saved };
+    if (!Object.hasOwn(saved, "version")) saved = { version: 1, entries: saved };
+    if (![1, 2].includes(saved.version) || !validEntries(saved.entries)) return null;
+    store.legacy = saved;
     return store;
   }
 
-  function saveTriageState() {
+  function triageWarning(message, retryLabel = "") {
+    $("#triage-storage-warning").hidden = !message;
+    $("#triage-storage-message").textContent = message;
+    const retry = $("#triage-retry");
+    retry.hidden = !retryLabel;
+    retry.textContent = retryLabel;
+  }
+
+  function saveTriageState(next) {
     try {
-      sessionStorage.setItem(TRIAGE_KEY, JSON.stringify(triageStore));
-      return true;
+      sessionStorage.setItem(TRIAGE_KEY, JSON.stringify(next));
     } catch { return false; }
+    triageStore = next;
+    triageWarning("");
+    return true;
   }
 
   function migrateMockTriage() {
     const old = triageStore.legacy;
-    if (!old?.entries || REPORT.meta.source !== "mock") return;
+    if (!old?.entries || REPORT.meta.source !== "mock") return false;
     // 이전 세션에는 출처·감염일이 없다. 합성 생성기의 ID가 한 건을 가리킬 때만 복원한다.
     const matches = new Map();
     for (const i of incidents) {
@@ -1002,11 +1023,10 @@
       delete old.entries[key];
     }
     if (!Object.keys(old.entries).length) delete triageStore.legacy;
+    return matches.size > 0;
   }
 
   function buildIncidents() {
-    triageStore = readTriageStore();
-    const now = Date.now();
     incidents = [];
     REPORT.ranked_vendors.forEach(v => {
       (v.active_incidents || []).forEach(inc => {
@@ -1027,20 +1047,37 @@
     });
     // 위험 높은 순
     incidents.sort((a, b) => b.risk - a.risk);
-    migrateMockTriage();
-    incidents.forEach(i => {
-      const prior = triageStore.entries[i.key];
-      if (!prior || !Object.hasOwn(ST_KO, prior.status) || !Number.isFinite(prior.deadline)) {
-        triageStore.entries[i.key] = { status: "NEW", assignee: null, deadline: now + SLA_MIN * 60000, dispatched: false };
-      }
-    });
-    saveTriageState();
+  }
+
+  function restoreTriage(deadline) {
+    triageStore = readTriageStore();
+    if (!triageStore) {
+      triageWarning("저장된 대응 기록을 읽을 수 없습니다. 기존 기록은 그대로 두었습니다.", "다시 불러오기");
+      return;
+    }
+    let changed = migrateMockTriage();
+    for (const i of incidents) {
+      if (Object.hasOwn(triageStore.entries, i.key)) continue;
+      triageStore.entries[i.key] = { status: "NEW", assignee: null, deadline, dispatched: false };
+      changed = true;
+    }
+    if (!changed) triageWarning("");
+    else if (!saveTriageState(triageStore)) {
+      triageWarning("이 탭에 대응 기록을 저장할 수 없습니다. 새로고침하면 새 사건의 SLA 기한이 달라질 수 있습니다.", "저장 재시도");
+    }
   }
 
   function incState(key) { return triageStore.entries[key]; }
   function setIncState(key, patch) {
-    Object.assign(incState(key), patch);
-    return saveTriageState();
+    // 저장에 실패한 변경이 다른 사건을 저장할 때 함께 반영되지 않도록 복사본에 적용한다.
+    const entries = { ...triageStore.entries, [key]: { ...incState(key), ...patch } };
+    if (saveTriageState({ ...triageStore, entries })) return true;
+    // 새 사건의 기한도 저장되지 않았다면 기한 저장을 재시도할 수 있게 둔다.
+    if ($("#triage-retry").hidden) {
+      triageWarning("대응 기록을 저장하지 못해 변경을 적용하지 않았습니다. 브라우저의 저장 권한과 여유 공간을 확인한 뒤 다시 시도하세요.");
+    }
+    toast("저장 실패 · 기존 기록을 유지했습니다.");
+    return false;
   }
 
   const CAT_KO2 = { vpn: "VPN", sso: "SSO", admin_panel: "ERP/관리자", cloud_console: "클라우드콘솔",
@@ -1054,6 +1091,12 @@
   }
 
   function renderTriage() {
+    if (!triageStore) {
+      $("#triage-list").replaceChildren();
+      $("#triage-stats").replaceChildren();
+      $("#nav-triage-badge").textContent = "";
+      return;
+    }
     const state = triageStore.entries;
     // stats
     const cnt = { NEW: 0, INVESTIGATING: 0, CONTAINED: 0, ESCALATED: 0 };
@@ -1107,9 +1150,10 @@
       node.querySelector(".clock").dataset.clock = i.key;
       const dispatchRecord = node.querySelector('[data-a="dispatch"]');
       dispatchRecord.addEventListener("change", () => {
-        const saved = setIncState(i.key, { dispatched: dispatchRecord.checked });
+        if (!setIncState(i.key, { dispatched: dispatchRecord.checked })) {
+          dispatchRecord.checked = !!incState(i.key).dispatched;
+        }
         dispatchRecord.disabled = !i.advisory && !dispatchRecord.checked;
-        if (!saved) toast("이 탭에 발송 기록을 저장할 수 없습니다. 새로고침하면 변경 내용이 사라질 수 있습니다.");
       });
       node.querySelector(".inc-actions").dataset.id = i.id;
       node.querySelector(".inc-actions").addEventListener("click", (e) => {
@@ -1130,15 +1174,19 @@
       copy.focus({ preventScroll: true });
       return;
     }
-    if (a === "ack") { setIncState(i.key, { status: "INVESTIGATING" }); toast(`${i.vendor} 인시던트 접수 → 조사중`); }
+    function update(patch, message) {
+      if (!setIncState(i.key, patch)) return;
+      renderTriage();
+      toast(message);
+    }
+    if (a === "ack") update({ status: "INVESTIGATING" }, `${i.vendor} 인시던트 접수 → 조사중`);
     else if (a === "assign") {
       const cur = incState(i.key).assignee;
       const next = ANALYSTS[(ANALYSTS.indexOf(cur) + 1) % ANALYSTS.length];
-      setIncState(i.key, { assignee: next }); toast(`담당 배정: ${next}`);
+      update({ assignee: next }, `담당 배정: ${next}`);
     }
-    else if (a === "contain") { setIncState(i.key, { status: "CONTAINED" }); toast(`${i.vendor} 조치완료 처리`); }
-    else if (a === "escalate") { setIncState(i.key, { status: "ESCALATED" }); toast(`${i.vendor} 상위기관 에스컬레이션`); }
-    renderTriage();
+    else if (a === "contain") update({ status: "CONTAINED" }, `${i.vendor} 조치완료 처리`);
+    else if (a === "escalate") update({ status: "ESCALATED" }, `${i.vendor} 상위기관 에스컬레이션`);
   }
 
   function updateSlaClocks() {
@@ -1674,7 +1722,11 @@ level: high`;
   // ---- boot ----------------------------------------------------------------
   const AUTH_KEY = "scce_auth";
   function currentUser() { try { return sessionStorage.getItem(AUTH_KEY); } catch (e) { return null; } }
-  function logout() { try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {} location.replace("login.html"); }
+  function logout() {
+    try { sessionStorage.removeItem(AUTH_KEY); }
+    catch { toast("접속 정보를 지울 수 없어 로그아웃하지 못했습니다."); return; }
+    location.replace("login.html");
+  }
 
   function mountSession(user) {
     const chip = $("#user-chip"), name = $("#user-name"), av = $("#user-av"), out = $("#btn-logout");
@@ -1744,7 +1796,13 @@ level: high`;
     initSpotlight();
     initCommandPalette();
     buildIncidents();
-    const openCnt = incidents.filter(i => {
+    const deadline = Date.now() + SLA_MIN * 60000;
+    restoreTriage(deadline);
+    $("#triage-retry").addEventListener("click", () => {
+      restoreTriage(deadline);
+      renderTriage();
+    });
+    const openCnt = triageStore && incidents.filter(i => {
       const s = incState(i.key).status; return s === "NEW" || s === "INVESTIGATING";
     }).length;
     $("#nav-triage-badge").textContent = openCnt ? String(openCnt) : "";

@@ -18,6 +18,39 @@ def login(page: Page, root: Path) -> None:
     expect(page.locator("#tag-source")).to_contain_text("OFFLINE")
 
 
+def session_failures(page: Page, root: Path) -> None:
+    page.goto((root / "web/login.html").as_uri())
+    operator = page.locator("#u")
+    operator.fill("offline-test")
+    page.evaluate("""() => {
+        const set = Storage.prototype.setItem;
+        window.restoreWrites = () => { Storage.prototype.setItem = set; };
+        Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+    }""")
+    connect = page.get_by_role("button", name="콘솔 접속")
+    connect.click()
+    expect(page.locator("#login-storage-warning")).to_be_visible()
+    expect(operator).to_have_value("offline-test")
+    page.evaluate("window.restoreWrites()")
+    connect.click()
+    expect(page.locator("#user-name")).to_have_text("offline-test")
+
+    page.evaluate("""() => {
+        const remove = Storage.prototype.removeItem;
+        window.restoreRemoval = () => { Storage.prototype.removeItem = remove; };
+        Storage.prototype.removeItem = () => { throw new Error('unavailable'); };
+    }""")
+    logout = page.get_by_role("button", name="로그아웃")
+    logout.click()
+    expect(page.get_by_text("로그아웃하지 못했습니다", exact=False)).to_be_visible()
+    expect(page.locator("#user-name")).to_have_text("offline-test")
+    page.evaluate("window.restoreRemoval()")
+    logout.click()
+    operator.fill("   ")
+    connect.click()
+    expect(page.locator("#user-name")).to_have_text("analyst@scce.example")
+
+
 def vendor_campaigns(page: Page, root: Path) -> None:
     report = json.loads((root / "data/report.json").read_text(encoding="utf-8"))
     campaigns = [c for c in report["campaigns"]
@@ -163,8 +196,9 @@ def advisory_handoff(page: Page, root: Path) -> None:
             marker.uncheck()
 
     page.evaluate("() => { Storage.prototype.setItem = () => { throw Error('storage unavailable'); }; }")
-    marker.check()
-    expect(page.get_by_text("이 탭에 발송 기록을 저장할 수 없습니다", exact=False)).to_be_visible()
+    marker.click()
+    expect(marker).not_to_be_checked()
+    expect(page.locator("#triage-storage-warning")).to_contain_text("저장하지 못해")
     page.reload()
     triage.click()
     expect(marker).not_to_be_checked()
@@ -270,6 +304,9 @@ def main() -> None:
         make_fixture(root, fixture)
         make_fixture(root, legacy_fixture, legacy=True)
         with playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH")) as browser:
+            with browser.new_context(offline=True) as context:
+                session_failures(context.new_page(), root)
+                print("PASS session_failures", flush=True)
             for scenario, bundle in (
                 (vendor_campaigns, root), (noncritical_pivots, root),
                 (incident_attribution, fixture), (shared_log_state, fixture), (advisory_handoff, root),
