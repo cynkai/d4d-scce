@@ -4,6 +4,7 @@ import json
 from multiprocessing import get_context
 import os
 from pathlib import Path
+import shutil
 import signal
 from unittest.mock import patch
 
@@ -29,15 +30,17 @@ def read_pair(root):
     return json.loads(report.read_bytes()), json.loads(script[len(SNAPSHOT_PREFIX):-1])
 
 
-def interrupted_writer(root, checkpoint, when):
+def interrupted_writer(root, checkpoint, when, payload):
     report, snapshot = public_paths(root)
     store = root / "data/.report-store"
+    active = store / (store / "current").resolve().name
     targets = {
         "report": {report},
         "snapshot": {snapshot},
         "first-alias": {report, snapshot},
         "commit": {store / "current"},
-        "inactive-json": {store / slot / report.name for slot in ("slot-a", "slot-b")},
+        "preserve-report": {active / report.name},
+        "inactive-json": {store / slot / report.name for slot in ("slot-a", "slot-b") if store / slot != active},
     }
     real_replace = Path.replace
 
@@ -50,22 +53,35 @@ def interrupted_writer(root, checkpoint, when):
             os.kill(os.getpid(), signal.SIGKILL)
         return result
 
+    def kill_mid_write(path, contents):
+        with path.open("wb") as stream:
+            stream.write(contents[:len(contents) // 2])
+            stream.flush()
+            os.kill(os.getpid(), signal.SIGKILL)
+
     real_write = Path.write_text
+    real_copy = shutil.copy2
 
     def write_text(path, text, *args, **kwargs):
         if checkpoint == "partial-snapshot" and path.name == snapshot.name and path.is_relative_to(store / "staging"):
-            with path.open("w", encoding="utf-8") as stream:
-                stream.write(text[:len(text) // 2])
-                stream.flush()
-                os.kill(os.getpid(), signal.SIGKILL)
+            kill_mid_write(path, text.encode("utf-8"))
         return real_write(path, text, *args, **kwargs)
 
-    with patch.object(Path, "replace", replace), patch.object(Path, "write_text", write_text):
-        pipeline._write_report_files(NEW, report.parent, snapshot.parent)
+    def copy2(source, destination, *args, **kwargs):
+        if checkpoint == "partial-backup" and source.parent == active:
+            kill_mid_write(destination, source.read_bytes())
+        return real_copy(source, destination, *args, **kwargs)
+
+    with (
+        patch.object(Path, "replace", replace),
+        patch.object(Path, "write_text", write_text),
+        patch.object(shutil, "copy2", copy2),
+    ):
+        pipeline._write_report_files(payload, report.parent, snapshot.parent)
 
 
-def kill_during_save(root, checkpoint, when):
-    child = get_context("spawn").Process(target=interrupted_writer, args=(root, checkpoint, when))
+def kill_during_save(root, checkpoint, when, *, payload=NEW):
+    child = get_context("spawn").Process(target=interrupted_writer, args=(root, checkpoint, when, payload))
     child.start()
     try:
         child.join(timeout=15)
@@ -153,6 +169,66 @@ def test_repeated_kills_preserve_a_pair_pinned_to_an_older_generation(tmp_path):
         kill_during_save(tmp_path, checkpoint, "after")
         assert read_pair(tmp_path) == (OLD, OLD)
 
+    pipeline._write_report_files(NEW, report.parent, snapshot.parent)
+    assert read_pair(tmp_path) == (NEW, NEW)
+
+
+@pytest.mark.parametrize("alias", ["report", "snapshot", "both"])
+@pytest.mark.parametrize("source", ["previous", "pending"])
+def test_retry_preserves_links_inside_selected_generation(tmp_path, alias, source):
+    report, snapshot = public_paths(tmp_path)
+    pipeline._write_report_files(OLD, report.parent, snapshot.parent)
+    if source == "previous":
+        restored = report.resolve().parent
+        pipeline._write_report_files(OLD, report.parent, snapshot.parent)
+    else:
+        kill_during_save(tmp_path, "commit", "before", payload=OLD)
+        restored = report.parent / ".report-store" / ".current.next"
+
+    # The public names still point through current, but the selected files
+    # were restored by linking them to another generation.
+    for name, path in [("report", report), ("snapshot", snapshot)]:
+        if alias in (name, "both"):
+            member = path.resolve()
+            member.unlink()
+            member.symlink_to(os.path.relpath(restored / path.name, member.parent))
+    original = report.read_bytes(), snapshot.read_bytes()
+    assert read_pair(tmp_path) == (OLD, OLD)
+
+    kill_during_save(tmp_path, "partial-backup", "during")
+    assert (report.read_bytes(), snapshot.read_bytes()) == original
+    if alias == "both":
+        kill_during_save(tmp_path, "preserve-report", "after")
+        assert read_pair(tmp_path) == (OLD, OLD)
+    for checkpoint, when in [("inactive-json", "after"), ("commit", "before")]:
+        kill_during_save(tmp_path, checkpoint, when)
+        assert (report.read_bytes(), snapshot.read_bytes()) == original
+        if alias in ("snapshot", "both"):
+            with pytest.raises(FileNotFoundError):
+                managed_snapshot_bytes(report.parent, snapshot.parent)
+
+    kill_during_save(tmp_path, "commit", "after")
+    assert read_pair(tmp_path) == (NEW, NEW)
+    assert managed_snapshot_bytes(report.parent, snapshot.parent) == snapshot.read_bytes()
+
+
+@pytest.mark.parametrize("target", ["slot", "pending"])
+def test_kill_preserves_missing_snapshot_link_in_selected_generation(tmp_path, target):
+    report, snapshot = public_paths(tmp_path)
+    pipeline._write_report_files(OLD, report.parent, snapshot.parent)
+    member = snapshot.resolve()
+    store = member.parent.parent
+    inactive = next(slot for slot in store.glob("slot-*") if slot != member.parent)
+    destination = inactive if target == "slot" else store / ".current.next"
+    member.unlink()
+    member.symlink_to(destination / snapshot.name)
+    assert not snapshot.exists()
+
+    kill_during_save(tmp_path, "commit", "before")
+
+    assert json.loads(report.read_bytes()) == OLD
+    assert not snapshot.exists()
+    assert saved_output_exists(snapshot, report.parent)
     pipeline._write_report_files(NEW, report.parent, snapshot.parent)
     assert read_pair(tmp_path) == (NEW, NEW)
 
