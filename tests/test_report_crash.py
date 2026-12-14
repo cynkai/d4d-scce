@@ -125,6 +125,66 @@ def test_kill_at_managed_commit_publishes_exactly_one_version(tmp_path, when, ex
     assert read_pair(tmp_path) == (expected, expected)
 
 
+@pytest.mark.parametrize("destination", ["empty", "bundled", "external", "dangling"])
+def test_kill_while_attaching_another_dashboard_preserves_live_pair(tmp_path, destination):
+    report, snapshot = public_paths(tmp_path)
+    pipeline._write_report_files(OLD, report.parent, snapshot.parent)
+    original = report.read_bytes(), snapshot.read_bytes()
+    other = tmp_path / "second-checkout"
+    other.mkdir()
+    (other / "data").symlink_to(report.parent, target_is_directory=True)
+    _, arriving = public_paths(other)
+    bundle = b'window.__REPORT__ = {"meta":{"source":"mock"},"generation":"bundled"};'
+    external = tmp_path / "external.js"
+    if destination != "empty":
+        arriving.parent.mkdir()
+    if destination == "bundled":
+        arriving.write_bytes(bundle)
+    if destination in ("external", "dangling"):
+        if destination == "external":
+            external.write_bytes(bundle)
+        arriving.symlink_to(external)
+
+    kill_during_save(other, "snapshot", "before")
+    assert (report.read_bytes(), snapshot.read_bytes()) == original
+    if destination in ("bundled", "external"):
+        assert arriving.read_bytes() == bundle
+    else:
+        assert not arriving.exists()
+
+    for checkpoint, when in [("snapshot", "after"), ("inactive-json", "after"), ("commit", "before")]:
+        kill_during_save(other, checkpoint, when)
+        assert (report.read_bytes(), snapshot.read_bytes()) == original
+        assert read_pair(other) == (OLD, OLD)
+        assert managed_snapshot_bytes(report.parent, snapshot.parent) == original[1]
+        assert managed_snapshot_bytes(other / "data", arriving.parent) == original[1]
+
+    kill_during_save(other, "commit", "after")
+    assert read_pair(tmp_path) == read_pair(other) == (NEW, NEW)
+    pipeline._write_report_files(OLD, report.parent, snapshot.parent)
+    assert read_pair(tmp_path) == read_pair(other) == (OLD, OLD)
+    if destination == "external":
+        assert external.read_bytes() == bundle
+    if destination == "dangling":
+        assert not external.exists()
+
+
+def test_other_dashboard_cannot_initialize_over_a_surviving_snapshot(tmp_path):
+    report, snapshot = public_paths(tmp_path)
+    snapshot.parent.mkdir()
+    original = (SNAPSHOT_PREFIX + json.dumps(OLD) + ";").encode()
+    snapshot.write_bytes(original)
+    kill_during_save(tmp_path, "snapshot", "after")
+    assert not report.exists()
+
+    other_web = tmp_path / "other-web"
+    assert pipeline.initialize_demo(report.parent, other_web) is False
+    with pytest.raises(pipeline.DemoRefreshConflict):
+        pipeline.refresh_demo(report.parent, other_web)
+    assert snapshot.read_bytes() == original
+    assert not report.exists() and not other_web.exists()
+
+
 @pytest.mark.parametrize("alias", ["report", "snapshot"])
 @pytest.mark.parametrize("target", ["absolute", "relative", "active", "inactive"])
 def test_kill_before_commit_preserves_relinked_pair(tmp_path, alias, target):

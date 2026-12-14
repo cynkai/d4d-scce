@@ -29,7 +29,8 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 
 from adapters import PartnerDataError, get_adapter     # noqa: E402
-from report_storage import SNAPSHOT_PREFIX, publish_report_files, saved_output_exists  # noqa: E402
+from report_storage import (SNAPSHOT_PREFIX, publish_report_files, saved_output_exists,  # noqa: E402
+                            shared_snapshot_path)
 from report_dates import REPORT_DATE, observed_by      # noqa: E402
 from matcher import (attribute_leaks, attribute_stealers, build_domain_index,  # noqa: E402
                      detect_lookalikes, group_by_vendor, link_identities, vendor_scopes)
@@ -62,32 +63,39 @@ def _require_mock_source(contents: str, path: Path) -> None:
     raise DemoRefreshConflict(f"{path.name}의 출처가 합성 데모(mock)로 확인되지 않아 보존했습니다.")
 
 
+def _require_mock_snapshot(path: Path) -> None:
+    script = path.read_text(encoding="utf-8").strip()
+    if not (script.startswith(SNAPSHOT_PREFIX) and script.endswith(";")):
+        raise DemoRefreshUnavailable("오프라인 스냅샷의 형식을 확인할 수 없습니다.")
+    _require_mock_source(script[len(SNAPSHOT_PREFIX):-1], path)
+
+
 def _check_demo_outputs(report_path: Path, snapshot_path: Path) -> None:
+    shared = shared_snapshot_path(report_path.parent, snapshot_path.parent)
     try:
         contents = report_path.read_text(encoding="utf-8")
     except FileNotFoundError:
         if saved_output_exists(report_path, report_path.parent):
             raise
-        if saved_output_exists(snapshot_path, report_path.parent):
+        if shared is not None or saved_output_exists(snapshot_path, report_path.parent):
             raise DemoRefreshConflict("report.json이 없어 기존 오프라인 스냅샷을 보존했습니다.") from None
         return
     _require_mock_source(contents, report_path)
+    if shared is not None:
+        _require_mock_snapshot(shared)
     try:
-        script = snapshot_path.read_text(encoding="utf-8").strip()
+        _require_mock_snapshot(snapshot_path)
     except FileNotFoundError:
         if saved_output_exists(snapshot_path, report_path.parent):
             raise
-        return
-    if not (script.startswith(SNAPSHOT_PREFIX) and script.endswith(";")):
-        raise DemoRefreshUnavailable("오프라인 스냅샷의 형식을 확인할 수 없습니다.")
-    _require_mock_source(script[len(SNAPSHOT_PREFIX):-1], snapshot_path)
 
 
 def initialize_demo(data_dir: Path, web_dir: Path) -> bool:
     """Create the demo on first launch. Either saved file is enough to skip initialization."""
     def has_saved_output() -> bool:
         return (saved_output_exists(data_dir / "report.json", data_dir) or
-                saved_output_exists(web_dir / "report_data.js", data_dir))
+                saved_output_exists(web_dir / "report_data.js", data_dir) or
+                shared_snapshot_path(data_dir, web_dir) is not None)
 
     if has_saved_output():
         return False

@@ -45,6 +45,19 @@ def saved_output_exists(path: Path, data_dir: Path) -> bool:
     return os.path.lexists(slot / path.name)
 
 
+def shared_snapshot_path(data_dir: Path, web_dir: Path) -> Path | None:
+    """Return the live snapshot when this dashboard has not joined the report store yet."""
+    store = data_dir / _STORE
+    report = data_dir / "report.json"
+    snapshot = web_dir / "report_data.js"
+    if _link_target(report) != _public_target(report, store):
+        return None
+    if _link_target(snapshot) == _public_target(snapshot, store):
+        return None
+    selected = _selected_slot(store) / snapshot.name
+    return selected if os.path.lexists(selected) else None
+
+
 def managed_snapshot_bytes(data_dir: Path, web_dir: Path) -> bytes | None:
     """Read only the selected snapshot outside the static root, through one open file."""
     path = web_dir / "report_data.js"
@@ -78,10 +91,12 @@ def _entry_key(path: Path) -> tuple[int, int] | str:
     return entry.st_dev, entry.st_ino
 
 
-def _staging_directory(store: Path, outputs: dict[Path, str]) -> Path:
+def _staging_directory(store: Path, outputs: dict[Path, str], shared: Path | None) -> Path:
     # A restored public link can still depend on a killed writer's payload or
     # migration copy. Reuse the first workspace that cannot touch either output.
     published = {_entry_key(path.resolve()) for path in outputs}
+    if shared is not None:
+        published.add(_entry_key(shared.resolve()))
     names = [path.name + suffix for path in outputs for suffix in ("", ".old", ".link")]
     root = store / "staging"
     for index in count():
@@ -154,9 +169,10 @@ def _preserve_linked_member(member: Path, upcoming: Path, staging: Path) -> None
 def publish_report_files(report: dict, data_dir: Path, web_dir: Path) -> None:
     """Caller holds the report write lock. Only replacing 'current' publishes new data."""
     store = data_dir / _STORE
+    snapshot = web_dir / "report_data.js"
     outputs = {
         data_dir / "report.json": json.dumps(report, ensure_ascii=False, indent=2),
-        web_dir / "report_data.js": SNAPSHOT_PREFIX + json.dumps(report, ensure_ascii=False) + ";",
+        snapshot: SNAPSHOT_PREFIX + json.dumps(report, ensure_ascii=False) + ";",
     }
     # A reproducible build of the checked-in demo keeps its portable, ordinary files.
     if not os.path.lexists(store) and all(
@@ -174,14 +190,19 @@ def publish_report_files(report: dict, data_dir: Path, web_dir: Path) -> None:
         _replace_link(current, _SLOTS[0])
     active = _selected_slot(store)
     upcoming = store / (_SLOTS[1] if active.name == _SLOTS[0] else _SLOTS[0])
-    staging = _staging_directory(store, outputs)
+    shared = shared_snapshot_path(data_dir, web_dir)
+    staging = _staging_directory(store, outputs, shared)
+    # A link into this store is an explicit recovery of an earlier generation.
+    # Other dashboards join the live pair without importing their own bundles.
+    recovering = snapshot.is_symlink() and snapshot.resolve().is_relative_to(store.resolve())
+    attach = shared is not None and not recovering
 
     for path, text in outputs.items():
         staged = staging / path.name
         staged.unlink(missing_ok=True)
         staged.write_text(text, encoding="utf-8")
         try:
-            shutil.copymode(path, staged)
+            shutil.copymode(shared if attach and path == snapshot else path, staged)
         except FileNotFoundError:
             pass
 
@@ -191,7 +212,8 @@ def publish_report_files(report: dict, data_dir: Path, web_dir: Path) -> None:
         target = _public_target(path, store)
         member = active / path.name
         if _link_target(path) != target:
-            _keep_legacy_file(path, member, staging / (path.name + ".old"))
+            if not (attach and path == snapshot):
+                _keep_legacy_file(path, member, staging / (path.name + ".old"))
             _replace_link(path, target)
         _preserve_linked_member(member, upcoming, staging)
 
