@@ -29,8 +29,8 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
 
 from adapters import PartnerDataError, get_adapter     # noqa: E402
-from report_storage import (SNAPSHOT_PREFIX, publish_report_files, saved_output_exists,  # noqa: E402
-                            shared_snapshot_path)
+from report_storage import (SNAPSHOT_PREFIX, ensure_output_directory, publish_report_files,  # noqa: E402
+                            saved_output_exists, shared_snapshot_path)
 from report_dates import REPORT_DATE, observed_by      # noqa: E402
 from matcher import (attribute_leaks, attribute_stealers, build_domain_index,  # noqa: E402
                      detect_lookalikes, group_by_vendor, link_identities, vendor_scopes)
@@ -49,7 +49,7 @@ class DemoRefreshUnavailable(Exception):
 
 @contextmanager
 def _report_write_lock(data_dir: Path) -> Iterator[None]:
-    data_dir.mkdir(parents=True, exist_ok=True)
+    ensure_output_directory(data_dir)
     # All servers and CLI writers share this file. Closing releases the transaction lock.
     with closing(sqlite3.connect(data_dir / ".report.lock")) as lock:
         lock.execute("BEGIN IMMEDIATE")

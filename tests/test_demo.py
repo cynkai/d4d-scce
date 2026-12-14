@@ -101,19 +101,19 @@ def test_publication_failure_preserves_both_files_and_allows_retry(tmp_path, fai
     saved = report.read_bytes(), snapshot.read_bytes()
     new = {"source": "신규"}
 
-    write_text, replace = Path.write_text, Path.replace
+    write_staged, replace = report_storage._write_staged, Path.replace
 
     def fail_snapshot(path, *args, **kwargs):
         if path.name == snapshot.name:
             raise OSError("snapshot write failed")
-        return write_text(path, *args, **kwargs)
+        return write_staged(path, *args, **kwargs)
 
     def fail_switch(path, target):
         if target == data / ".report-store" / "current":
             raise OSError("generation switch failed")
         return replace(path, target)
 
-    fault = (patch.object(Path, "write_text", fail_snapshot) if failure == "stage-snapshot"
+    fault = (patch.object(report_storage, "_write_staged", fail_snapshot) if failure == "stage-snapshot"
              else patch.object(Path, "replace", fail_switch))
     with fault, pytest.raises(OSError, match="snapshot write failed|generation switch failed"):
         pipeline._write_report_files(new, data, web)

@@ -6,11 +6,54 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import sys
 
 
 SNAPSHOT_PREFIX = "window.__REPORT__ = "
 _STORE = ".report-store"
 _SLOTS = ("slot-a", "slot-b")
+
+
+def _sync(fd: int) -> None:
+    os.fsync(fd)
+    if sys.platform == "darwin":
+        import fcntl
+        fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+
+
+def _sync_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        _sync(fd)
+    finally:
+        os.close(fd)
+
+
+def ensure_output_directory(path: Path) -> None:
+    """Persist each new ancestor before creating anything that depends on it."""
+    if not path.is_dir():
+        # A prior writer could have created the parent just before losing power.
+        ensure_output_directory(path.parent)
+        path.mkdir(exist_ok=True)
+    _sync_directory(path.parent)
+
+
+def _write_staged(path: Path, source: Path, text: str | None = None) -> None:
+    """Sync the writing descriptor, including metadata copied from the previous file."""
+    with path.open("xb") as output:
+        if text is None:
+            with source.open("rb") as original:
+                shutil.copyfileobj(original, output)
+            output.flush()
+            shutil.copystat(source, path)
+        else:
+            output.write(text.encode("utf-8"))
+            output.flush()
+            try:
+                shutil.copymode(source, path)
+            except FileNotFoundError:
+                pass
+        _sync(output.fileno())
 
 
 def _link_target(path: Path) -> str | None:
@@ -142,7 +185,7 @@ def _keep_legacy_file(path: Path, previous: Path, staged: Path) -> None:
         # not serve. Copying its contents here would change its HTTP visibility.
         staged.symlink_to(os.path.join(os.path.relpath(path.parent.resolve(), previous.parent.resolve()), link))
     else:
-        shutil.copy2(path, staged)
+        _write_staged(staged, path)
     staged.replace(previous)
 
 
@@ -159,7 +202,12 @@ def _preserve_linked_member(member: Path, upcoming: Path, staging: Path) -> None
     saved = staging / (member.name + ".old")
     saved.unlink(missing_ok=True)
     if member.exists():
-        shutil.copy2(member, saved)
+        _write_staged(saved, member)
+    # A durable member link must never outlive its backup (or its intentional absence).
+    _sync_directory(staging)
+    if staging.parent != upcoming.parent:
+        _sync_directory(staging.parent)
+    _sync_directory(upcoming.parent)
     link = staging / (member.name + ".link")
     link.unlink(missing_ok=True)
     link.symlink_to(os.path.relpath(saved, member.parent))
@@ -181,7 +229,7 @@ def publish_report_files(report: dict, data_dir: Path, web_dir: Path) -> None:
     ):
         return
 
-    web_dir.mkdir(parents=True, exist_ok=True)
+    ensure_output_directory(web_dir)
     _directory(store, 0o700)
     for name in _SLOTS:
         _directory(store / name, 0o700)
@@ -190,6 +238,12 @@ def publish_report_files(report: dict, data_dir: Path, web_dir: Path) -> None:
         _replace_link(current, _SLOTS[0])
     active = _selected_slot(store)
     upcoming = store / (_SLOTS[1] if active.name == _SLOTS[0] else _SLOTS[0])
+    # A previous writer may have stopped just after a rename. Settle its
+    # selection and aliases before reusing any staging file or the other slot.
+    _sync_directory(active)
+    _sync_directory(store)
+    _sync_directory(data_dir)
+    _sync_directory(web_dir)
     shared = shared_snapshot_path(data_dir, web_dir)
     staging = _staging_directory(store, outputs, shared)
     # A link into this store is an explicit recovery of an earlier generation.
@@ -200,11 +254,7 @@ def publish_report_files(report: dict, data_dir: Path, web_dir: Path) -> None:
     for path, text in outputs.items():
         staged = staging / path.name
         staged.unlink(missing_ok=True)
-        staged.write_text(text, encoding="utf-8")
-        try:
-            shutil.copymode(shared if attach and path == snapshot else path, staged)
-        except FileNotFoundError:
-            pass
+        _write_staged(staged, shared if attach and path == snapshot else path, text)
 
     # A public name can still point directly into the upcoming slot. Preserve
     # both old values behind current before replacing either member of that slot.
@@ -214,10 +264,16 @@ def publish_report_files(report: dict, data_dir: Path, web_dir: Path) -> None:
         if _link_target(path) != target:
             if not (attach and path == snapshot):
                 _keep_legacy_file(path, member, staging / (path.name + ".old"))
+                _sync_directory(active)
             _replace_link(path, target)
+            _sync_directory(path.parent)
         _preserve_linked_member(member, upcoming, staging)
 
+    _sync_directory(active)
     for path in outputs:
         # Replacing the inode preserves the bytes held by existing open readers.
         (staging / path.name).replace(upcoming / path.name)
+    _sync_directory(upcoming)
+    _sync_directory(staging)
     _replace_link(current, upcoming.name)
+    _sync_directory(store)
