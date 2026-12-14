@@ -155,10 +155,12 @@ def score_vendor(vendor: dict, leaks: list, stealers: list) -> dict:
         mult = W_LEAK_PLAINTEXT if r.get("password_type") == "plaintext" else 1.0
         leak_score += W_LEAK_BASE * mult * freshness(r["first_seen"])
 
-    # 3) 감염기기 존재 (엔드포인트 침해, 시간감쇠)
-    stealer_score = 0.0
+    # 3) 단말별로 가장 최근의 관측만 기기 점수에 반영한다. 활성 사건은 날짜별로 유지한다.
+    machine_freshness = {}
     for log in stealers:
-        stealer_score += W_STEALER_MACHINE * freshness(log["infection_date"])
+        machine = log["machine_id"]
+        machine_freshness[machine] = max(machine_freshness.get(machine, 0.0), freshness(log["infection_date"]))
+    stealer_score = W_STEALER_MACHINE * sum(machine_freshness.values())
 
     raw = active_score + leak_score + stealer_score
     mult = mission_multiplier(vendor)
@@ -181,7 +183,7 @@ def score_vendor(vendor: dict, leaks: list, stealers: list) -> dict:
         "category_breakdown": category_breakdown,
         "counts": {
             "leaked_records": len(leaks),
-            "infected_machines": len(stealers),
+            "infected_machines": len(machine_freshness),
             "active_incidents": len(active_incidents),
         },
         "active_incidents": active_incidents,

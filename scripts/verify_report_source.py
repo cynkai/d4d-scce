@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 from shutil import copytree, ignore_patterns
 from tempfile import TemporaryDirectory
@@ -18,15 +19,44 @@ sys.path.insert(0, str(ROOT))
 import pipeline
 
 
-def synthetic_partner_report(day: str, *, active: bool) -> dict:
+def synthetic_partner_report(*days: str) -> dict:
     domain = "hanbit-aero.example"
-    logs = [{"computername": "demo-endpoint", "host": f"vpn.{domain}", "regdate": day}] if active else []
+    logs = [{"computername": "demo-endpoint", "host": f"vpn.{domain}", "regdate": day} for day in days]
     with patch("stealthmole_client.search_domain", side_effect=[
         ({"data": []}, None), ({"data": logs}, None),
     ]):
         report = pipeline.run("partner", domains=[domain], write=False)
-    assert report["kpis"]["active_compromises"] == int(active) and not report["campaigns"]
+    assert report["kpis"]["active_compromises"] == len(days) and not report["campaigns"]
     return report
+
+
+def check_recurring_partner(page: Page, web: Path, day: str) -> None:
+    earlier = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+    data = web.parent / "data"
+    pipeline._write_report_files(synthetic_partner_report(earlier), data, web)
+    page.goto((web / "login.html").as_uri())
+    page.get_by_role("button", name="콘솔 접속").click()
+    tag = page.locator("#tag-source")
+    expect(tag).to_have_text("SOURCE: PARTNER · OFFLINE")
+    triage = page.locator('[data-view="triage"]')
+    triage.click()
+    cards = page.locator("#triage-list .inc")
+    previous = cards.filter(has_text=earlier)
+    current = cards.filter(has_text=day)
+    previous.locator('[data-a="ack"]').click()
+    expect(previous.locator(".st-pill")).to_have_text("조사중")
+
+    pipeline._write_report_files(synthetic_partner_report(earlier, day), data, web)
+    page.reload()
+    expect(tag).to_have_text("SOURCE: PARTNER · OFFLINE")
+    triage.click()
+    expect(cards).to_have_count(2)
+    expect(current.locator(".st-pill")).to_have_text("신규")
+    current.locator('[data-a="contain"]').click()
+    expect(current.locator(".st-pill")).to_have_text("조치완료")
+    expect(previous.locator(".st-pill")).to_have_text("조사중")
+    expect(page.locator("#nav-triage-badge")).to_have_text("1")
+    print("PASS separate triage for repeated partner observations on one device", flush=True)
 
 
 def check_brief(page: Page, source: str, label: str, active: bool, c2: str | None) -> None:
@@ -285,8 +315,8 @@ def main() -> None:
     primary, *other_campaigns = demo["campaigns"]
     missing_c2 = {**demo, "campaigns": [{**primary, "c2_host": "-"}, *other_campaigns]}
     cases = [
-        (synthetic_partner_report(day, active=False), "partner", demo["meta"]["data_scope"], "파트너", False, None),
-        (synthetic_partner_report(day, active=True), "partner", None, "파트너", True, None),
+        (synthetic_partner_report(), "partner", demo["meta"]["data_scope"], "파트너", False, None),
+        (synthetic_partner_report(day), "partner", None, "파트너", True, None),
         (missing_c2, "regional-feed", None, "regional-feed", True, None),
         (demo, "mock", demo["meta"]["data_scope"], "합성", True, primary["c2_host"]),
     ]
@@ -311,6 +341,8 @@ def main() -> None:
                     page.get_by_role("button", name="콘솔 접속").click()
                     check_brief(page, source, label, active, host)
                     print(f"PASS {source}, scope={scope!r}", flush=True)
+            with browser.new_context(offline=True) as ctx:
+                check_recurring_partner(ctx.new_page(), web, day)
             with browser.new_context() as ctx:
                 check_report_recovery(ctx.new_page(), web, demo)
 

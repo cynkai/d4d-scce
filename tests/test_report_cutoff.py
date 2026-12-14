@@ -132,17 +132,64 @@ def test_custom_mock_without_labels_has_no_evaluation(synthetic_data: Path) -> N
     assert report["kpis"]["active_precision_pct"] is None
 
 
-def test_partner_report_applies_cutoff_before_shared_machine_is_grouped(monkeypatch):
+def partner_report(monkeypatch, observations):
     domain = "hanbit-aero.example"
-    observed = {"computername": "example-host", "host": domain, "regdate": TODAY.isoformat()}
-    future = {**observed, "host": f"vpn.{domain}", "regdate": (TODAY + timedelta(days=1)).isoformat()}
-    rows = [observed]
+    rows = [{"computername": "example-host", "host": f"{kind}.{domain}",
+             "regdate": (TODAY - timedelta(days=age)).isoformat()} for age, kind in observations]
 
     def response(service, *args, **kwargs):
         return {"data": rows if service == "cds" else []}, None
 
     monkeypatch.setattr(stealthmole_client, "search_domain", response)
-    baseline = pipeline.run("partner", write=False, domains=[domain])
+    return pipeline.run("partner", write=False, domains=[domain])
+
+
+def test_partner_report_applies_cutoff_before_shared_machine_is_grouped(monkeypatch):
+    observed, future = (0, "mail"), (-1, "vpn")
+    baseline = partner_report(monkeypatch, [observed])
     for batch in ([observed, future], [future, observed]):
-        rows[:] = batch
-        assert pipeline.run("partner", write=False, domains=[domain]) == baseline
+        assert partner_report(monkeypatch, batch) == baseline
+
+
+@pytest.mark.parametrize("old,current,active", [("mail", "vpn", 1), ("vpn", "mail", 0)])
+def test_partner_report_keeps_high_exposure_on_its_observation_day(monkeypatch, old, current, active):
+    rows = [(31, old), (0, current)]
+    report = partner_report(monkeypatch, rows)
+    assert partner_report(monkeypatch, reversed(rows)) == report
+
+    vendor = next(v for v in report["ranked_vendors"] if v["vendor_id"] == "V001")
+    assert report["kpis"]["active_compromises"] == len(report["advisories"]) == active
+    assert [(i["infection_date"], i["high_categories"]) for i in vendor["active_incidents"]] == (
+        [(TODAY.isoformat(), ["vpn"])] if active else []
+    )
+    old_day = (TODAY - timedelta(days=31)).isoformat()
+    replay = {s["date"]: s for s in report["replay"]["snapshots"]}
+    assert replay[old_day]["active_compromises"] == int(old == "vpn")
+    assert replay[TODAY.isoformat()]["active_compromises"] == active
+    assert [e["ts"][:10] for e in report["siem"]["events"]] == [old_day, TODAY.isoformat()]
+
+
+def test_partner_report_counts_two_active_days_but_only_one_machine(monkeypatch):
+    rows = [(30, "sso"), (0, "vpn"), (30, "git")]
+    report = partner_report(monkeypatch, rows)
+    assert partner_report(monkeypatch, reversed(rows)) == report
+
+    vendor = next(v for v in report["ranked_vendors"] if v["vendor_id"] == "V001")
+    assert vendor["counts"]["infected_machines"] == 1
+    assert vendor["iocs"]["machines"] == ["example-host"]
+    assert vendor["breakdown"]["stealer_infections"] == 8
+    assert vendor["counts"]["active_incidents"] == report["kpis"]["active_compromises"] == 2
+    earlier = (TODAY - timedelta(days=30)).isoformat()
+    assert {i["infection_date"]: i["high_categories"] for i in vendor["active_incidents"]} == {
+        earlier: ["code_repo", "sso"], TODAY.isoformat(): ["vpn"],
+    }
+    ledger = next(row for row in vendor["evidence_ledger"] if row["kind"] == "active_compromise")
+    assert f"{TODAY} example-host에서 Unknown 감염 및 VPN 원격접속 노출" in ledger["why"]
+    assert f"{earlier} example-host에서 Unknown 감염 및 코드저장소, SSO 통합인증 노출" in ledger["why"]
+    notice = report["advisories"][0]["notice_draft"]
+    assert "최근 감염(0일 전)" in notice
+    assert f"감염일 {earlier}, 30일 전)\n  - 유출 자격증명 유형: 소스코드 저장소, SSO 통합인증" in notice
+    assert f"감염일 {TODAY}, 0일 전)\n  - 유출 자격증명 유형: VPN 원격접속\n" in notice
+    yesterday, today = report["replay"]["snapshots"][-2:]
+    assert yesterday["infected_machines"] == today["infected_machines"] == 1
+    assert (yesterday["active_compromises"], today["active_compromises"]) == (1, 2)

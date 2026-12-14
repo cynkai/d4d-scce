@@ -15,7 +15,7 @@ import os
 from datetime import date
 
 import stealthmole_client as sm
-from report_dates import observed_by
+from report_dates import observed_by, parse_day
 
 
 class BaseAdapter:
@@ -111,14 +111,19 @@ class PartnerAdapter(BaseAdapter):
         return out
 
     def load_stealers(self):
-        out = {}  # machine_id -> log dict (CDS는 자격증명 단위 flat 목록이라 단말 기준으로 재조립)
+        out = {}
         for domain in self._domains():
             for item in self._load_rows("cds", domain):
                 machine = item.get("computername") or item.get("id", "UNKNOWN")
                 infection_date = sm.to_iso_date(item.get("leakeddate") or item.get("regdate"))
-                if self.as_of is not None and not observed_by(infection_date, self.as_of):
-                    continue
-                log = out.setdefault(machine, {
+                # 보고서에서는 같은 단말도 날짜별로 구분한다. 기준일 없는 원본 조회는 단말로만 묶는다.
+                if self.as_of is not None:
+                    day = parse_day(infection_date)
+                    if day > self.as_of:
+                        continue
+                    infection_date = day.isoformat()
+                key = (machine, infection_date) if self.as_of is not None else machine
+                log = out.setdefault(key, {
                     "log_id": f"CDS-{machine}",
                     "stealer_family": "Unknown",  # StealthMole CDS는 악성코드 계열을 안 줌
                     "infection_date": infection_date,
@@ -133,7 +138,13 @@ class PartnerAdapter(BaseAdapter):
                     "username": item.get("username") or item.get("user", ""),
                     "password_type": "plaintext",
                 })
-        return list(out.values())
+        logs = list(out.values())
+        if self.as_of is not None:
+            # 조회 순서가 달라도 대표 근거, 이벤트 시각과 보고서 배열 순서를 유지한다.
+            logs.sort(key=lambda log: (log["infection_date"], log["log_id"]), reverse=True)
+            for log in logs:
+                log["credentials"].sort(key=lambda row: (row["url"], str(row["username"])))
+        return logs
 
 
 def get_adapter(source="mock", **kw) -> BaseAdapter:

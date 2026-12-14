@@ -83,6 +83,34 @@ def test_partner_cutoff_excludes_future_only_machine(monkeypatch: pytest.MonkeyP
     assert logs == []
 
 
+def test_partner_groups_same_calendar_day_across_domains(monkeypatch: pytest.MonkeyPatch) -> None:
+    feeds = {
+        "a.example": [
+            {"computername": "desk", "leakeddate": "2026-7-3", "username": "a"},
+            {"computername": "desk", "regdate": "2026-07-02", "username": "earlier"},
+        ],
+        "b.example": [
+            {"computername": "desk", "regdate": "2026-07-03", "username": "b"},
+            {"computername": "other", "regdate": "2026-07-03", "username": "c"},
+        ],
+    }
+    monkeypatch.setattr(stealthmole_client, "search_domain",
+                        lambda service, domain, limit: ({"data": feeds[domain]}, None))
+
+    def load(domains):
+        return PartnerAdapter(domains=domains, as_of=date(2026, 7, 3)).load_stealers()
+
+    logs = load(list(feeds))
+    assert load(list(reversed(feeds))) == logs
+    assert len(logs) == 3
+    assert {(log["machine_id"], log["infection_date"]): [c["username"] for c in log["credentials"]]
+            for log in logs} == {
+        ("desk", "2026-07-02"): ["earlier"],
+        ("desk", "2026-07-03"): ["a", "b"],
+        ("other", "2026-07-03"): ["c"],
+    }
+
+
 @pytest.mark.parametrize("raw_day", [None, "unparseable", "2026-02-30"])
 def test_partner_cutoff_rejects_invalid_observation_date(
     monkeypatch: pytest.MonkeyPatch, raw_day: str | None,
