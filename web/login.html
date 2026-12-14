@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SCCE · 접속 — 방산 공급망 조기경보</title>
-<link rel="stylesheet" href="styles.css?v=16">
+<link rel="stylesheet" href="styles.css?v=21">
 </head>
 <body class="login-body">
 
@@ -28,6 +28,9 @@
         <label for="p">접속 키</label>
         <input id="p" type="password" value="••••••••••••">
       </div>
+      <div id="login-storage-warning" class="storage-warning" role="alert" hidden>
+        이 탭에 접속 정보를 저장할 수 없습니다. 브라우저의 저장 권한과 여유 공간을 확인한 뒤 다시 접속하세요.
+      </div>
       <button class="login-btn" type="submit">콘솔 접속</button>
     </form>
 
@@ -42,14 +45,21 @@
 <script>
 (function () {
   var AUTH_KEY = "scce_auth";
+  var warning = document.getElementById("login-storage-warning");
   // 이미 세션이 있으면 바로 대시보드로
-  try { if (sessionStorage.getItem(AUTH_KEY)) location.replace("index.html"); } catch (e) {}
+  try { if (sessionStorage.getItem(AUTH_KEY)) location.replace("index.html"); }
+  catch (e) { warning.hidden = false; }
 
   function login() {
-    var user = (document.getElementById("u").value || "analyst@scce.example").trim();
-    // 데모 모드: 인증 없음 → 항상 접속 성공 (실서비스라면 서버 측 인증 필요)
-    try { sessionStorage.setItem(AUTH_KEY, user); } catch (e) {}
-    location.href = "index.html";
+    var user = document.getElementById("u").value.trim() || "analyst@scce.example";
+    try {
+      sessionStorage.setItem(AUTH_KEY, user);
+      if (sessionStorage.getItem(AUTH_KEY) === user) {
+        location.href = "index.html";
+        return;
+      }
+    } catch (e) { /* 아래 안내를 표시하고 입력값을 유지한다. */ }
+    warning.hidden = false;
   }
   document.getElementById("login-form").addEventListener("submit", function (e) {
     e.preventDefault(); login();

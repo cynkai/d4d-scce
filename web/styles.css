@@ -612,6 +612,14 @@ body.login-body {
 .view-title { font-size: 20px; font-weight: 700; margin: 4px 0 0; letter-spacing: -.01em; }
 
 /* ---- triage queue ------------------------------------------------------- */
+.storage-warning:not([hidden]) {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+  margin-bottom: 16px; padding: 12px 14px; border-radius: var(--r-sm);
+  background: var(--high-soft); border: 1px solid var(--amber-dim);
+  font-size: 13px; line-height: 1.6; color: var(--ink); word-break: keep-all;
+}
+.storage-warning span { flex: 1 1 260px; }
+.storage-warning .act { border-color: var(--amber-dim); color: var(--amber); }
 .triage-stats { display: flex; gap: 8px; flex-wrap: wrap; }
 .triage-stats .ts {
   font-family: var(--font-mono); font-size: 11px; color: var(--ink-dim);

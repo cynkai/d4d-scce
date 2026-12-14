@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SCCE · 방산 공급망 조기경보 보안관제 콘솔</title>
-<link rel="stylesheet" href="styles.css?v=20">
+<link rel="stylesheet" href="styles.css?v=21">
 </head>
 <body>
 
@@ -192,6 +192,10 @@
         <div><div class="eyebrow">INCIDENT RESPONSE</div><h2 class="view-title">인시던트 대응 큐</h2></div>
         <div class="triage-stats" id="triage-stats"></div>
       </div>
+      <div class="storage-warning" id="triage-storage-warning" hidden>
+        <span role="alert" id="triage-storage-message"></span>
+        <button class="act" type="button" id="triage-retry" hidden></button>
+      </div>
       <div class="triage-list" id="triage-list"></div>
     </section>
 
@@ -268,6 +272,6 @@
 </div>
 
 <script src="report_data.js?v=20"></script>
-<script src="app.js?v=28"></script>
+<script src="app.js?v=29"></script>
 </body>
 </html>

@@ -4,10 +4,21 @@
 from copy import deepcopy
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import Locator, Page, Route, expect, sync_playwright
+
+
+BLOCK_WRITES = """() => {
+    const set = Storage.prototype.setItem;
+    window.restoreWrites = () => { Storage.prototype.setItem = set; };
+    Storage.prototype.setItem = function(key, value) {
+        if (key === 'scce_triage') throw new DOMException('Full', 'QuotaExceededError');
+        return set.call(this, key, value);
+    };
+}"""
 
 
 def open_triage(page: Page, source: str, delivery: str) -> None:
@@ -28,6 +39,97 @@ def expect_partner_state(shared: Locator, partner_only: Locator) -> None:
     expect(shared.get_by_role("checkbox", name="수동 발송 기록")).to_be_checked()
     expect(shared.locator(".clock")).to_have_text("13:00")
     expect(partner_only.locator(".st-pill")).to_have_text("조치완료")
+
+
+def check_first_save(page: Page) -> None:
+    page.add_init_script(f"({BLOCK_WRITES})()")
+    page.clock.set_fixed_time("2026-07-04T00:00:00Z")
+    page.goto("http://scce.example/login.html")
+    page.get_by_role("button", name="콘솔 접속").click()
+    open_triage(page, "PARTNER", "API")
+    warning = page.locator("#triage-storage-warning")
+    expect(warning).to_contain_text("SLA")
+    card = page.locator("#triage-list .inc").first
+    card.locator('[data-a="contain"]').click()
+    expect(card.locator(".st-pill")).to_have_text("신규")
+    assert page.evaluate("sessionStorage.getItem('scce_triage')") is None
+    page.clock.set_fixed_time("2026-07-04T00:02:00Z")
+    page.evaluate("window.restoreWrites()")
+    warning.get_by_role("button", name="저장 재시도").click()
+    expect(warning).to_be_hidden()
+    expect(page.locator(".inc .clock").first).to_have_text("13:00")
+    page.reload()
+    open_triage(page, "PARTNER", "API")
+    expect(warning).to_be_hidden()
+    expect(card.locator(".st-pill")).to_have_text("신규")
+    expect(page.locator(".inc .clock").first).to_have_text("13:00")
+
+
+def check_storage_failures(page: Page, card: Locator) -> None:
+    warning = page.locator("#triage-storage-warning")
+    badge = page.locator("#nav-triage-badge")
+    initial_count = badge.inner_text()
+    initial = page.evaluate("sessionStorage.getItem('scce_triage')")
+    assert initial
+    page.evaluate(BLOCK_WRITES)
+    success = re.compile("인시던트 접수|담당 배정|조치완료 처리|상위기관 에스컬레이션")
+    for action in ("ack", "assign", "contain", "escalate", "dispatch"):
+        card.locator(f'[data-a="{action}"]').click()
+        expect(warning).to_be_visible()
+        expect(warning).to_contain_text("저장")
+        expect(page.get_by_text(success)).to_have_count(0)
+        expect_fresh(card)
+        expect(badge).to_have_text(initial_count)
+        assert page.evaluate("sessionStorage.getItem('scce_triage')") == initial
+    page.locator('[data-view="overview"]').click()
+    open_triage(page, "PARTNER", "API")
+    expect(warning).to_be_visible()
+    page.evaluate("window.restoreWrites()")
+    card.locator('[data-a="ack"]').click()
+    expect(warning).to_be_hidden()
+    saved = page.evaluate("sessionStorage.getItem('scce_triage')")
+    assert saved != initial
+
+    def expect_unavailable() -> None:
+        expect(warning).to_be_visible()
+        expect(page.locator("#triage-list .inc")).to_have_count(0)
+        expect(page.locator("#triage-stats .ts")).to_have_count(0)
+        expect(badge).to_have_text("")
+
+    # Block only the first reload's triage reads, leaving authentication usable.
+    page.add_init_script("""if (sessionStorage.getItem('blockTriageRead')) {
+        sessionStorage.removeItem('blockTriageRead');
+        const get = Storage.prototype.getItem;
+        window.savedTriage = () => get.call(sessionStorage, 'scce_triage');
+        window.restoreReads = () => { Storage.prototype.getItem = get; };
+        Storage.prototype.getItem = function(key) {
+            if (key === 'scce_triage') throw new DOMException('Unavailable', 'SecurityError');
+            return get.call(this, key);
+        };
+    }""")
+    page.evaluate("sessionStorage.setItem('blockTriageRead', '1')")
+    page.reload()
+    open_triage(page, "PARTNER", "API")
+    expect_unavailable()
+    assert page.evaluate("window.savedTriage()") == saved
+    page.evaluate("window.restoreReads()")
+    warning.locator("#triage-retry").click()
+    expect(warning).to_be_hidden()
+    expect(card.locator(".st-pill")).to_have_text("조사중")
+    expect(card.locator(".assignee")).to_contain_text("미지정")
+    expect(card.locator('[data-a="dispatch"]')).not_to_be_checked()
+    expect(badge).to_have_text(initial_count)
+
+    for damaged in ('{"version":', '{"version":99,"entries":{}}', '{"version":3,"entries":{"log":null}}'):
+        page.evaluate("value => sessionStorage.setItem('scce_triage', value)", damaged)
+        page.reload()
+        open_triage(page, "PARTNER", "API")
+        expect_unavailable()
+        assert page.evaluate("sessionStorage.getItem('scce_triage')") == damaged
+    page.evaluate("value => sessionStorage.setItem('scce_triage', value)", saved)
+    page.reload()
+    open_triage(page, "PARTNER", "API")
+    expect(card.locator(".st-pill")).to_have_text("조사중")
 
 
 def main() -> None:
@@ -59,6 +161,10 @@ def main() -> None:
         sync_playwright() as playwright,
         playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH")) as browser,
     ):
+        first = browser.new_page()
+        first.route("**/*", serve)
+        check_first_save(first)
+        first.close()
         page = browser.new_page()
         page.route("**/*", serve)
         page.clock.set_fixed_time("2026-07-04T00:00:00Z")
@@ -68,8 +174,8 @@ def main() -> None:
         cards = page.locator("#triage-list .inc")
         shared = cards.filter(has_text=shared_incident["log_id"])
         partner_only = cards.filter(has_text="PARTNER-ONLY")
-        for action in ("ack", "assign"):
-            shared.locator(f'[data-a="{action}"]').click()
+        check_storage_failures(page, shared)
+        shared.locator('[data-a="assign"]').click()
         shared.get_by_role("checkbox", name="수동 발송 기록").check()
         partner_only.locator('[data-a="contain"]').click()
 
@@ -121,7 +227,7 @@ def main() -> None:
         page.reload()
         open_triage(page, "MOCK", "OFFLINE")
         expect(shared.locator(".st-pill")).to_have_text("조치완료")
-        print(f"Triage source isolation, fallback, and recurring observations passed in Chromium {browser.version}")
+        print(f"Triage storage recovery, source isolation and recurring observations passed in Chromium {browser.version}")
 
 
 if __name__ == "__main__":
