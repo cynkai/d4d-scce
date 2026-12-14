@@ -46,6 +46,8 @@ WEB = os.path.join(ROOT, "web")
 
 sys.path.insert(0, ROOT)
 
+from src.report_incidents import InvalidIncidents, validate_incidents
+
 app = FastAPI(title="SCCE — 방산 공급망 자격증명 노출 조기경보")
 logger = logging.getLogger(__name__)
 
@@ -178,6 +180,7 @@ def _load() -> SavedReport:
         advisories = _index_by_id(report.get("advisories", []), "vendor_id")
         if not all(_valid_vendor(row) for row in vendors.values()):
             raise InvalidReport("협력사 이름, 상태 또는 점수 정보가 잘못되었습니다.")
+        validate_incidents(report)
         for vid, notice in advisories.items():
             if vid not in vendors or not _has_text(notice.get("title")) or not _has_text(notice.get("notice_draft")):
                 raise InvalidReport("통보문의 협력사 ID, 제목 또는 본문이 잘못되었습니다.")
@@ -188,7 +191,7 @@ def _load() -> SavedReport:
     except FileNotFoundError as error:
         raise HTTPException(503, "report.json이 없습니다. 해당 출처의 보고서 파일을 복원해 주세요.") from error
     except (OSError, ValueError, RecursionError) as error:
-        reason = str(error) if isinstance(error, InvalidReport) else type(error).__name__
+        reason = str(error) if isinstance(error, (InvalidReport, InvalidIncidents)) else type(error).__name__
         logger.warning("report.json 읽기 또는 구조 검증 실패 (%s)", reason)
         raise HTTPException(503, "report.json을 읽을 수 없습니다. 해당 출처의 정상 보고서 파일을 확인해 주세요.") from error
 

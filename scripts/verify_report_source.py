@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+from copy import deepcopy
 from datetime import date, timedelta
 from pathlib import Path
 from shutil import copytree, ignore_patterns
@@ -109,6 +110,17 @@ def check_brief(page: Page, source: str, label: str, active: bool, c2: str | Non
         expect(page.get_by_text("선택해 복사", exact=False)).to_be_visible()
 
 
+def duplicate_incident(demo: dict) -> dict:
+    # Same saved-state key with different evidence. Both summary counts still match.
+    report = deepcopy(demo)
+    vendor = report["ranked_vendors"][0]
+    rows = vendor["active_incidents"]
+    rows.append({**rows[0], "high_categories": ["sso"]})
+    vendor["counts"]["active_incidents"] += 1
+    report["kpis"]["active_compromises"] += 1
+    return report
+
+
 def check_file_recovery(page: Page, web: Path, demo: dict) -> None:
     def replace_snapshot(report: dict) -> None:
         (web / "report_data.js").write_text(f"window.__REPORT__ = {json.dumps(report)};", encoding="utf-8")
@@ -150,10 +162,12 @@ def check_file_recovery(page: Page, web: Path, demo: dict) -> None:
     card.locator('[data-a="ack"]').click()
     expect(card.locator(".st-pill")).to_have_text("조사중")
     saved = page.evaluate("sessionStorage.getItem('scce_triage')")
-    replace_snapshot({**demo, "graph": {}})
-    page.reload()
-    expect(retry).to_be_visible()
-    assert saved and page.evaluate("sessionStorage.getItem('scce_triage')") == saved
+    for broken in ({**demo, "graph": {}}, duplicate_incident(demo)):
+        replace_snapshot(broken)
+        page.reload()
+        expect(retry).to_be_visible()
+        expect(page.locator("#triage-list .inc")).to_have_count(0)
+        assert saved and page.evaluate("sessionStorage.getItem('scce_triage')") == saved
     replace_snapshot(demo)
     retry.click()
     expect(page.locator("#tag-source")).to_have_text("SOURCE: MOCK · OFFLINE")
@@ -184,6 +198,21 @@ def broken_links(demo: dict):
         {**graph, "edges": [*edges, {"source": nodes[0]["id"], "target": "absent"}]},
     ):
         yield {**demo, "graph": change}
+
+
+def broken_incidents(demo: dict):
+    for change in (
+        {"machine_id": 2**53}, {"log_id": " "}, {"infection_date": "2026-02-30"},
+        {"high_categories": None}, {"exposed_urls": "not a list"},
+    ):
+        report = deepcopy(demo)
+        report["ranked_vendors"][0]["active_incidents"][0].update(change)
+        yield report
+    report = deepcopy(demo)
+    report["ranked_vendors"][0]["counts"]["active_incidents"] += 1
+    yield report
+    yield {**demo, "kpis": {**demo["kpis"], "active_compromises": 0}}
+    yield duplicate_incident(demo)
 
 
 def check_report_recovery(page: Page, web: Path, demo: dict) -> None:
@@ -239,13 +268,18 @@ def check_report_recovery(page: Page, web: Path, demo: dict) -> None:
     suffix = "\n"
 
     # A server can return HTTP 200 for an incomplete report. Reject it before rendering.
-    for api in broken_links(demo):
+    for api in (*broken_links(demo), *broken_incidents(demo)):
         requests.clear()
         page.reload()
         expect(tag).to_have_text("SOURCE: REGIONAL-FEED · OFFLINE")
         assert requests == [api_path, snapshot_path], requests
     page.locator('[data-view="triage"]').click()
-    expect(page.locator("#triage-list .inc")).to_have_count(demo["kpis"]["active_compromises"])
+    cards = page.locator("#triage-list .inc")
+    total = demo["kpis"]["active_compromises"]
+    expect(cards).to_have_count(total)
+    cards.first.locator('[data-a="contain"]').click()
+    expect(page.locator("#triage-list .inc.st-CONTAINED")).to_have_count(1)
+    expect(page.locator("#nav-triage-badge")).to_have_text(str(total - 1))
 
     # Reports that predate these sections remain usable.
     api = {key: value for key, value in demo.items() if key not in ("campaigns", "graph")}

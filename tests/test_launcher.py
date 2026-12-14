@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -39,6 +40,26 @@ def read_published_pair(checkout):
     assert snapshot.startswith("window.__REPORT__ = ") and snapshot.endswith(";")
     assert json.loads(snapshot.removeprefix("window.__REPORT__ = ").removesuffix(";")) == report
     return report
+
+
+def test_duplicate_incident_cannot_replace_saved_pair(checkout):
+    launch(checkout)
+    report = read_published_pair(checkout)
+    incident = report["ranked_vendors"][0]["active_incidents"][0]
+    path = checkout / "data/synthetic/stealer_logs.json"
+    rows = json.loads(path.read_bytes())
+    repeated = next(row for row in rows if row["log_id"] == incident["log_id"])
+    path.write_text(json.dumps([*rows, repeated]), encoding="utf-8")
+    pointer = checkout / "data/.report-store/current"
+    before = pointer.readlink()
+
+    result = subprocess.run([sys.executable, checkout / "pipeline.py"], cwd=checkout,
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 1
+    assert "중복" in result.stderr and "Traceback" not in result.stderr
+    assert incident["machine_id"] not in result.stderr
+    assert pointer.readlink() == before
+    assert read_published_pair(checkout) == report
 
 
 @pytest.mark.parametrize(("report", "snapshot"), [

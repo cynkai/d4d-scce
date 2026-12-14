@@ -55,6 +55,38 @@
 
   const hasText = value => typeof value === "string" && value.trim() !== "";
 
+  function validDay(value) {
+    if (!hasText(value) || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const day = new Date(value + "T00:00:00Z");
+    return !Number.isNaN(day.getTime()) && day.getUTCFullYear() !== 0 &&
+      day.toISOString().slice(0, 10) === value;
+  }
+
+  function incidentKey(source, vendorId, incident) {
+    return JSON.stringify([source, vendorId, incident.log_id, incident.machine_id, incident.infection_date]);
+  }
+
+  function validIncidents(report) {
+    const keys = new Set();
+    for (const vendor of report.ranked_vendors) {
+      const { active_incidents: rows = [] } = vendor;
+      const count = vendor.counts.active_incidents;
+      if (!Array.isArray(rows) || (count !== undefined && count !== rows.length)) return false;
+      for (const row of rows) {
+        if (!hasText(row?.log_id) || !(hasText(row.machine_id) || Number.isSafeInteger(row.machine_id)) ||
+            !validDay(row.infection_date)) return false;
+        const { high_categories: categories, exposed_urls: urls = [] } = row;
+        if (!Array.isArray(categories) || !categories.length || !categories.every(hasText) ||
+            !Array.isArray(urls) || !urls.every(hasText)) return false;
+        const key = incidentKey(report.meta.source, vendor.vendor_id, row);
+        if (keys.has(key)) return false;
+        keys.add(key);
+      }
+    }
+    const total = report.kpis.active_compromises;
+    return total === undefined || total === keys.size;
+  }
+
   function validCampaigns(campaigns, vendorIds) {
     if (!Array.isArray(campaigns)) return false;
     const ids = new Set();
@@ -87,11 +119,7 @@
   function isReport(report) {
     const meta = report?.meta;
     const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
-    if (!hasText(meta?.source) || !hasText(meta.generated_today) ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(meta.generated_today)) return false;
-    const day = new Date(meta.generated_today + "T00:00:00Z");
-    if (Number.isNaN(day.getTime()) || day.getUTCFullYear() === 0 ||
-        day.toISOString().slice(0, 10) !== meta.generated_today) return false;
+    if (!hasText(meta?.source) || !validDay(meta.generated_today)) return false;
     if (!isObject(report.kpis) || !Array.isArray(report.ranked_vendors)) return false;
 
     const vendorIds = new Set();
@@ -103,6 +131,7 @@
       }
       vendorIds.add(vendor.vendor_id);
     }
+    if (!validIncidents(report)) return false;
     // 이전 보고서에는 캠페인이나 그래프가 없을 수 있다.
     const { campaigns = [], graph, advisories = [] } = report;
     if (!validCampaigns(campaigns, vendorIds) || (graph !== undefined && !validGraph(graph))) return false;
@@ -1102,7 +1131,7 @@
           (c.affected_vendors || []).some(a => a.vendor_id === v.vendor_id));
         const adv = (REPORT.advisories || []).find(a => a.vendor_id === v.vendor_id);
         const id = inc.log_id;
-        const key = JSON.stringify([REPORT.meta.source, v.vendor_id, id, inc.machine_id, inc.infection_date]);
+        const key = incidentKey(REPORT.meta.source, v.vendor_id, inc);
         incidents.push({
           id, key, vendor: v.name, vendor_id: v.vendor_id, criticality: v.criticality, tier: v.tier,
           stealer: inc.stealer_family, machine: inc.machine_id, infection_date: inc.infection_date,

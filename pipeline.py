@@ -32,6 +32,7 @@ from adapters import PartnerDataError, get_adapter     # noqa: E402
 from report_storage import (SNAPSHOT_PREFIX, ensure_output_directory, publish_report_files,  # noqa: E402
                             saved_output_exists, shared_snapshot_path)
 from report_dates import REPORT_DATE, observed_by      # noqa: E402
+from src.report_incidents import InvalidIncidents, validate_incidents  # noqa: E402
 from matcher import (attribute_leaks, attribute_stealers, build_domain_index,  # noqa: E402
                      detect_lookalikes, group_by_vendor, link_identities, vendor_scopes)
 from scoring import score_vendor, classify  # noqa: E402
@@ -451,7 +452,8 @@ def run(source="mock", write=True, **kw):
         "evaluation": eval_report,
     }
 
-    # 산출물 쓰기
+    # 초기화와 갱신도 write=False로 생성한 결과를 발행하므로 먼저 검사한다.
+    validate_incidents(report)
     if write:
         root = Path(__file__).parent
         _write_report_files(report, root / "data", root / "web")
@@ -494,5 +496,5 @@ if __name__ == "__main__":
     else:
         try:
             run(args.source)
-        except PartnerDataError as error:
+        except (PartnerDataError, InvalidIncidents) as error:
             ap.exit(1, f"{error} 보고서를 갱신하지 않았습니다.\n")

@@ -121,6 +121,66 @@ def test_invalid_trailing_row_rejects_all_reads_until_repaired(saved_report_path
     assert client.get(f"/api/advisory/{vid}").json() == advisory
 
 
+@pytest.fixture
+def incident_vendor():
+    return {
+        "vendor_id": "V1", "name": "Example", "status": "CRITICAL",
+        "risk_score": 90, "confidence": {"score": 0.9}, "breakdown": {},
+        "counts": {"active_incidents": 1},
+        "active_incidents": [{
+            "log_id": "log", "machine_id": "device", "infection_date": "2026-07-03",
+            "high_categories": ["vpn"], "exposed_urls": ["https://vpn.example/"],
+        }],
+    }
+
+
+@pytest.mark.parametrize("field,value", [
+    ("log_id", None), ("log_id", " "), ("machine_id", None), ("machine_id", " "), ("machine_id", True),
+    ("machine_id", 2**53), ("machine_id", []), ("infection_date", "2026-02-30"),
+    ("infection_date", "2026-7-3"), ("high_categories", None), ("high_categories", []), ("high_categories", "vpn"),
+    ("high_categories", [" "]), ("exposed_urls", {}), ("exposed_urls", [None]),
+])
+def test_invalid_incident_fields(saved_report_path, incident_vendor, field, value):
+    incident = incident_vendor["active_incidents"][0]
+    if value is None:
+        del incident[field]
+    else:
+        incident[field] = value
+    saved_report_path.write_bytes(report_bytes(ranked_vendors=[incident_vendor]))
+    assert_unavailable(incident_vendor["vendor_id"])
+
+
+@pytest.mark.parametrize("rows,count,total", [
+    (None, 0, 0), ({}, 0, 0), ([None], 1, 1), ([], 1, 0), ([], 0, 1),
+    ([], False, 0), ([], 0, False),
+])
+def test_invalid_incident_lists_and_counts(saved_report_path, incident_vendor, rows, count, total):
+    incident_vendor["active_incidents"] = rows
+    incident_vendor["counts"]["active_incidents"] = count
+    saved_report_path.write_bytes(report_bytes(ranked_vendors=[incident_vendor], kpis={"active_compromises": total}))
+    assert_unavailable(incident_vendor["vendor_id"])
+
+
+def test_incident_identity_is_unique_within_vendor(saved_report_path, incident_vendor):
+    rows = incident_vendor["active_incidents"]
+    first = rows[0]
+    rows.append({**first, "high_categories": ["sso"]})
+    incident_vendor["counts"]["active_incidents"] = 2
+    saved_report_path.write_bytes(report_bytes(ranked_vendors=[incident_vendor], kpis={"active_compromises": 2}))
+    assert_unavailable(incident_vendor["vendor_id"])
+
+    rows[1]["machine_id"] = 2**53 - 1
+    del rows[1]["exposed_urls"]
+    rows.append({**first, "infection_date": "2026-07-04", "age_days": 0})
+    incident_vendor["counts"]["active_incidents"] = 3
+    other = {**incident_vendor, "vendor_id": "other", "active_incidents": [first], "counts": {}}
+    legacy = {**incident_vendor, "vendor_id": "legacy", "counts": {"active_incidents": 0}}
+    del legacy["active_incidents"]
+    vendors = [incident_vendor, other, legacy]
+    saved_report_path.write_bytes(report_bytes(ranked_vendors=vendors, kpis={"active_compromises": 4}))
+    assert client.get("/api/report").json()["ranked_vendors"] == vendors
+
+
 @pytest.mark.parametrize("members,count", [
     ([None], 1),
     ([{"vendor_id": "missing", "name": "unknown"}], 1),
