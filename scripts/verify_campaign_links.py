@@ -83,6 +83,15 @@ def noncritical_pivots(page: Page, root: Path) -> None:
         expect(page.locator("#invest-detail .dt-name")).to_have_text(title)
 
 
+def update_incident_counts(report: dict) -> None:
+    total = 0
+    for vendor in report["ranked_vendors"]:
+        count = len(vendor["active_incidents"])
+        vendor["counts"]["active_incidents"] = count
+        total += count
+    report["kpis"]["active_compromises"] = total
+
+
 def make_fixture(root: Path, destination: Path, *, legacy: bool = False) -> None:
     """Copy the offline bundle; only the temporary report gets synthetic incidents."""
     copytree(root / "web", destination / "web")
@@ -95,6 +104,7 @@ def make_fixture(root: Path, destination: Path, *, legacy: bool = False) -> None
         vendor["active_incidents"] = [incident.copy()] if vendor["vendor_id"] in ("V007", "V003") else []
     if legacy:
         vendors["V006"]["active_incidents"] = unique
+    update_incident_counts(report)
     campaign = report["campaigns"][0].copy()
     campaign.update(campaign_id="CAMP-UNRELATED", threat_actor="Unrelated Actor",
                     log_ids=["OTHER-LOG"], machines=[incident["machine_id"]],
@@ -266,6 +276,7 @@ def vendor_keyed_legacy_state(page: Page, bundle: Path) -> None:
             ("CDS-fixture", "2026-07-02"), ("custom-log", "2026-07-02"),
         )
     ]
+    update_incident_counts(report)
     pairs = [["V007", "C00001"], ["V006", "C00003"], ["V006", "CDS-fixture"], ["V006", "custom-log"]]
     page.evaluate("""pairs => {
         const prior = {status: 'CONTAINED', assignee: '이대응', dispatched: true, deadline: 1};
