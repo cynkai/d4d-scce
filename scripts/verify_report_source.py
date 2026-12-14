@@ -80,25 +80,80 @@ def check_brief(page: Page, source: str, label: str, active: bool, c2: str | Non
 
 
 def check_file_recovery(page: Page, web: Path, demo: dict) -> None:
-    snapshot = web / "report_data.js"
+    def replace_snapshot(report: dict) -> None:
+        (web / "report_data.js").write_text(f"window.__REPORT__ = {json.dumps(report)};", encoding="utf-8")
+
     requests = []
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("request", lambda req: requests.append(urlsplit(req.url).path))
     page.goto((web / "login.html").as_uri())
     page.get_by_role("button", name="콘솔 접속").click()
     retry = page.get_by_role("button", name="다시 불러오기")
     expect(retry).to_be_visible()
     page.evaluate("window.beforeRetry = true")
-    snapshot.write_text("window.__REPORT__ = {};", encoding="utf-8")
-    retry.click()
-    expect(retry).to_be_visible()
-    snapshot.write_text(f"window.__REPORT__ = {json.dumps(demo)};", encoding="utf-8")
+    campaign = demo["campaigns"][0]
+    for invalid in (
+        {},
+        {**demo, "campaigns": [{**campaign, "affected_vendors": None}]},
+        {**demo, "graph": {"nodes": [], "edges": [None]}},
+    ):
+        replace_snapshot(invalid)
+        retry.click()
+        expect(retry).to_be_visible()
+        expect(page.locator("#view-overview")).to_be_hidden()
+        assert page.evaluate("sessionStorage.getItem('scce_triage')") is None
+    legacy = dict(campaign)
+    del legacy["affected_count"]
+    replace_snapshot({**demo, "campaigns": [legacy, *demo["campaigns"][1:]]})
     retry.click()
     expect(page.locator("#tag-source")).to_have_text("SOURCE: MOCK · OFFLINE")
     expect(page.locator("#report-unavailable")).to_be_hidden()
     expect(page.locator("#view-overview")).to_be_visible()
     assert page.evaluate("window.beforeRetry")
+    page.locator('[data-view="brief"]').click()
+    expect(page.locator("#brief-body p").first).to_contain_text(f"{len(legacy['affected_vendors'])}개사")
+
+    # A bad replacement must leave the user's existing incident state alone.
+    page.locator('[data-view="triage"]').click()
+    card = page.locator("#triage-list .inc").first
+    card.locator('[data-a="ack"]').click()
+    expect(card.locator(".st-pill")).to_have_text("조사중")
+    saved = page.evaluate("sessionStorage.getItem('scce_triage')")
+    replace_snapshot({**demo, "graph": {}})
+    page.reload()
+    expect(retry).to_be_visible()
+    assert saved and page.evaluate("sessionStorage.getItem('scce_triage')") == saved
+    replace_snapshot(demo)
+    retry.click()
+    expect(page.locator("#tag-source")).to_have_text("SOURCE: MOCK · OFFLINE")
+    page.locator('[data-view="triage"]').click()
+    expect(card.locator(".st-pill")).to_have_text("조사중")
     assert not any(path.endswith("/api/report") for path in requests), requests
+    assert not errors, errors
     print("PASS file recovery after missing and invalid snapshots", flush=True)
+
+
+def broken_links(demo: dict):
+    *others, last = demo["campaigns"]
+    members = last["affected_vendors"]
+    yield {**demo, "campaigns": [*demo["campaigns"], last]}
+    for change in (
+        {"affected_vendors": None},
+        {"affected_vendors": [*members[:-1], members[0]]},
+        {"affected_vendors": [*members[:-1], {**members[-1], "vendor_id": "absent"}]},
+        {"affected_count": len(members) + 1},
+    ):
+        yield {**demo, "campaigns": [*others, {**last, **change}]}
+    graph = demo["graph"]
+    nodes, edges = graph["nodes"], graph["edges"]
+    for change in (
+        {},
+        {**graph, "nodes": [*nodes, nodes[0]]},
+        {**graph, "nodes": [*nodes[:-1], {**nodes[-1], "label": None}]},
+        {**graph, "edges": [*edges, {"source": nodes[0]["id"], "target": "absent"}]},
+    ):
+        yield {**demo, "graph": change}
 
 
 def check_report_recovery(page: Page, web: Path, demo: dict) -> None:
@@ -152,6 +207,24 @@ def check_report_recovery(page: Page, web: Path, demo: dict) -> None:
     expect(recovery).to_be_visible()
     assert not page.evaluate("window.extraScriptRan")
     suffix = "\n"
+
+    # A server can return HTTP 200 for an incomplete report. Reject it before rendering.
+    for api in broken_links(demo):
+        requests.clear()
+        page.reload()
+        expect(tag).to_have_text("SOURCE: REGIONAL-FEED · OFFLINE")
+        assert requests == [api_path, snapshot_path], requests
+    page.locator('[data-view="triage"]').click()
+    expect(page.locator("#triage-list .inc")).to_have_count(demo["kpis"]["active_compromises"])
+
+    # Reports that predate these sections remain usable.
+    api = {key: value for key, value in demo.items() if key not in ("campaigns", "graph")}
+    requests.clear()
+    page.reload()
+    expect(tag).to_have_text("SOURCE: MOCK · API")
+    expect(page.locator("#camp-count")).to_have_text("0건")
+    expect(page.locator("#graph .gnode")).to_have_count(0)
+    assert requests == [api_path], requests
 
     # A stalled snapshot must never block a healthy API, even during HTML parsing.
     api = demo
