@@ -1042,13 +1042,19 @@
       else if (e.key === "Enter") { e.preventDefault(); cmdkExecute(cmdk.sel); }
     });
   }
-  function startClock() {
-    const c = $("#ops-clock");
-    const tick = () => {
-      const d = new Date();
-      c.textContent = d.toLocaleTimeString("ko-KR", { hour12: false }) + " KST";
-    };
-    tick(); setInterval(tick, 1000);
+
+  const kstTime = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Seoul", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  });
+  let clockTimer;
+  function updateClocks() {
+    clearTimeout(clockTimer);
+    const now = Date.now();
+    $("#ops-clock").textContent = kstTime.format(now) + " KST";
+    // 현재 시각과 남은 시간의 초가 바뀌는 시점은 서로 다를 수 있다.
+    const nextSecond = 1000 - now % 1000;
+    const delay = Math.min(nextSecond, updateSlaClocks(now));
+    clockTimer = setTimeout(updateClocks, now + delay - Date.now());
   }
 
   // ==========================================================================
@@ -1182,7 +1188,7 @@
 
   function fmtClock(ms) {
     if (ms <= 0) return "00:00";
-    const s = Math.floor(ms / 1000), m = Math.floor(s / 60);
+    const s = Math.ceil(ms / 1000), m = Math.floor(s / 60);
     return String(m).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
   }
 
@@ -1258,7 +1264,7 @@
       });
       list.appendChild(node);
     });
-    updateSlaClocks();
+    updateClocks();
   }
 
   function triageAction(i, a) {
@@ -1285,10 +1291,10 @@
     else if (a === "escalate") update({ status: "ESCALATED" }, `${i.vendor} 상위기관 에스컬레이션`);
   }
 
-  function updateSlaClocks() {
+  function updateSlaClocks(now) {
     const counter = $("#triage-sla-breaches");
-    if (!counter) return;
-    const now = Date.now();
+    if (!counter) return Infinity;
+    let nextChange = Infinity;
     let breaches = 0;
     document.querySelectorAll("#triage-list [data-clock]").forEach(elc => {
       const st = incState(elc.dataset.clock); if (!st) return;
@@ -1300,11 +1306,13 @@
         elc.textContent = "SLA 위반";
         elc.className = "clock breach";
       } else {
+        nextChange = Math.min(nextChange, left % 1000 || 1000);
         elc.textContent = fmtClock(left);
         elc.className = left < 5 * 60000 ? "clock warn" : "clock";
       }
     });
     counter.textContent = String(breaches);
+    return nextChange;
   }
 
   // ==========================================================================
@@ -1838,6 +1846,10 @@ level: high`;
     const user = currentUser();
     if (!user) { location.replace("login.html"); return; }
     mountSession(user);
+    updateClocks();
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) updateClocks();
+    });
     openReport();
   }
 
@@ -1895,7 +1907,6 @@ level: high`;
 
     // ---- 멀티뷰 워크스페이스 활성화 ----
     initRouter();
-    startClock();
     initSpotlight();
     initCommandPalette();
     buildIncidents();
@@ -1919,7 +1930,6 @@ level: high`;
       "브리프 본문을 선택해 복사하세요."));
     $("#brief-print").addEventListener("click", () => window.print());
     initIocExports();
-    setInterval(updateSlaClocks, 1000);
   }
 
   document.addEventListener("DOMContentLoaded", boot);

@@ -133,6 +133,7 @@ def check_file_recovery(page: Page, web: Path, demo: dict) -> None:
     page.get_by_role("button", name="콘솔 접속").click()
     retry = page.get_by_role("button", name="다시 불러오기")
     expect(retry).to_be_visible()
+    expect(page.locator("#ops-clock")).to_have_text(re.compile(r"\d{2}:\d{2}:\d{2} KST"))
     page.evaluate("window.beforeRetry = true")
     campaign = demo["campaigns"][0]
     for invalid in (
