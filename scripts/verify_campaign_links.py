@@ -215,6 +215,8 @@ def advisory_handoff(page: Page, root: Path) -> None:
 
 
 def sla_deadline(page: Page, _root: Path) -> None:
+    clock = page.locator("#ops-clock")
+    expect(clock).to_have_text("23:59:59 KST")
     page.locator('[data-view="triage"]').click()
     cards = page.locator("#triage-list .inc")
     counter = page.locator("#triage-stats .breach b")
@@ -223,10 +225,26 @@ def sla_deadline(page: Page, _root: Path) -> None:
     cards.nth(2).get_by_role("button", name="조치완료").click()
     cards.nth(3).get_by_role("button", name="에스컬레이션").click()
 
-    page.clock.fast_forward(15 * 60 * 1000 - 1000)
+    # The wall clock crosses midnight before the first full second of the SLA.
+    page.clock.run_for(400)
+    expect(clock).to_have_text("00:00:00 KST")
+    expect(cards.first.locator(".clock")).to_have_text("15:00")
+    page.clock.run_for(600)
+    expect(cards.first.locator(".clock")).to_have_text("14:59")
+
+    # Simulate returning to the tab after a minute without timer callbacks.
+    page.clock.set_system_time("2026-07-04T15:01:00.600Z")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(clock).to_have_text("00:01:00 KST")
+    expect(cards.first.locator(".clock")).to_have_text("13:59")
+    page.clock.fast_forward(14 * 60 * 1000 - 2000)
     expect(cards.locator(".clock")).to_have_text(["00:01", "00:01", "완료 ✓", "이관됨"])
     expect(counter).to_have_text("0")
-    page.clock.run_for(1000)
+    page.clock.run_for(999)
+    expect(clock).to_have_text("00:14:59 KST")
+    expect(cards.first.locator(".clock")).to_have_text("00:01")
+    expect(counter).to_have_text("0")
+    page.clock.run_for(1)
     expect(cards.locator(".clock")).to_have_text(["SLA 위반", "SLA 위반", "완료 ✓", "이관됨"])
     expect(counter).to_have_text("2")
 
@@ -324,12 +342,12 @@ def main() -> None:
                 (legacy_state, legacy_fixture), (vendor_keyed_legacy_state, legacy_fixture),
                 (sla_deadline, root),
             ):
-                with browser.new_context(offline=True) as context:
+                with browser.new_context(offline=True, timezone_id="UTC") as context:
                     page = context.new_page()
                     page.set_default_timeout(5000)
                     if scenario is sla_deadline:
-                        page.clock.install(time="2026-07-04T00:00:00Z")
-                        page.clock.pause_at("2026-07-04T01:00:00Z")
+                        page.clock.install(time="2026-07-04T14:00:00Z")
+                        page.clock.pause_at("2026-07-04T14:59:59.600Z")
                     login(page, bundle)
                     scenario(page, bundle)
                     print(f"PASS {scenario.__name__}", flush=True)
